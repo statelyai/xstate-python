@@ -2,7 +2,7 @@
 
 from .actor import Actor, CallbackScope, SimulatedClock, callback
 from .authoring import state, transition
-from .effects import action, cancel, emit, raise_event, schedule, send, spawn, stop
+from .effects import Enqueue, action, cancel, emit, raise_event, schedule, send, spawn, stop
 from .machine import Machine
 from .model import Effect, Event, Scope, Snapshot
 
@@ -13,6 +13,7 @@ __all__ = [
     "Machine",
     "SimulatedClock",
     "Effect",
+    "Enqueue",
     "Event",
     "Scope",
     "Snapshot",

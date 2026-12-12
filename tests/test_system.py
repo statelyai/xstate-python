@@ -21,7 +21,7 @@ def test_branch_virtual_time_and_effects():
                     invoke={
                         "id": "job",
                         "src": child,
-                        "onDone": lambda s: transition(
+                        "onDone": lambda s, enq: transition(
                             "ready", context={"result": s.event["output"]}
                         ),
                     },

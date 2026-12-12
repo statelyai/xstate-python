@@ -44,8 +44,8 @@ def test_input_lifetime_and_reentry_effect_order():
             "states": {
                 "open": {
                     "tags": ["ready"],
-                    "entry": "started",
-                    "exit": "ended",
+                    "entry": lambda args, enq: enq("started", args.input),
+                    "exit": lambda args, enq: enq("ended", args.input),
                     "on": {
                         "change": {"target": "open", "input": 2},
                         "restart": {"target": "open", "input": 3, "reenter": True},
@@ -58,12 +58,12 @@ def test_input_lifetime_and_reentry_effect_order():
     )
     start, effects = machine.initial()
     assert start.has_tag("ready")
-    assert effects[0].data["scope"].input == 1
+    assert effects[0].data["args"][0] == 1
     same, effects = machine.transition(start, "change")
     assert same.inputs == {"app.open": 1}
     assert not effects
     updated, effects = machine.transition(same, "restart")
-    assert [(e.data["type"], e.data["scope"].input) for e in effects] == [
+    assert [(e.data["type"], e.data["args"][0]) for e in effects] == [
         ("ended", 1),
         ("started", 3),
     ]
@@ -237,8 +237,8 @@ def test_json_choice_assign_and_builtin_guards():
     )
     snapshot, effects = machine.initial()
     assert snapshot.value == "active"
-    assert effects[0].data["scope"].context == {"total": 3}
-    assert effects[0].data["params"] == 42
+    assert snapshot.context == {"total": 3}
+    assert effects[0].data["args"] == (42,)
 
 
 def test_decline_and_reject_and_wildcard():
@@ -250,7 +250,7 @@ def test_decline_and_reject_and_wildcard():
                 "idle": {
                     "on": {
                         "quit": None,
-                        "save": lambda _: None,
+                        "save": lambda args, enq: None,
                         "edit.*": {"context": {"edit": 1}},
                         "cancel": {"reject": [{"type": "blocked"}]},
                     }
@@ -342,7 +342,7 @@ def test_invalid_postcondition_and_invariant():
 
 
 def test_error_recovers_in_failing_region_only():
-    def fail(_):
+    def fail(args, enq):
         raise LookupError("order")
 
     def region():
@@ -350,7 +350,7 @@ def test_error_recovers_in_failing_region_only():
             "initial": "working",
             "states": {
                 "working": {
-                    "onError": lambda s: {
+                    "onError": lambda s, enq: {
                         "target": "failed",
                         "context": {"reason": str(s.event["error"])},
                     }
@@ -370,7 +370,7 @@ def test_error_recovers_in_failing_region_only():
 
 
 def test_failed_entry_discards_transition_and_queued_effects():
-    def fail(_):
+    def fail(args, enq):
         raise RuntimeError("offline")
 
     machine = Machine(

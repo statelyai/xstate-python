@@ -9,10 +9,17 @@ from temporalio.testing import WorkflowEnvironment
 from temporalio.worker import Replayer, Worker
 
 from xstate import Machine
-from xstate.adapters.temporal import TemporalHost
+from xstate.adapters.temporal import TemporalHost, action_activity
 from xstate.durable import Durable
 
 calls = []
+
+
+def record(label, *, amount):
+    calls.append((label, amount))
+
+
+record_activity = action_activity("record", record)
 
 
 @activity.defn
@@ -39,7 +46,8 @@ class Review:
                 "states": {
                     "pending": {"on": {"APPROVE": {"target": "loading"}}},
                     "loading": {
-                        "invoke": {"src": "lookup", "input": 42, "onDone": {"target": "waiting"}}
+                        "entry": lambda args, enq: enq("record", "starting", amount=42),
+                        "invoke": {"src": "lookup", "input": 42, "onDone": {"target": "waiting"}},
                     },
                     "waiting": {"after": {"5000": {"target": "done"}}},
                     "done": {"type": "final"},
@@ -54,13 +62,15 @@ class Review:
 async def run():
     async with (
         await WorkflowEnvironment.start_time_skipping() as env,
-        Worker(env.client, task_queue="test", workflows=[Review], activities=[lookup]),
+        Worker(
+            env.client, task_queue="test", workflows=[Review], activities=[lookup, record_activity]
+        ),
     ):
         handle = await env.client.start_workflow(Review.run, id="test", task_queue="test")
         await handle.signal(Review.approve)
         assert await handle.result() == "done"
         await Replayer(workflows=[Review]).replay_workflow(await handle.fetch_history())
-        assert calls == [42]
+        assert calls == [("starting", 42), 42]
 
 
 @pytest.mark.skipif(

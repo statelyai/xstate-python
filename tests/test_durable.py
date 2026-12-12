@@ -63,11 +63,18 @@ def test_retry_preserves_prior_checkpoint_and_wait_identity():
         {
             "initial": "open",
             "states": {
-                "open": {"on": {"FINISH": {"target": "done", "actions": ["audit", "notify"]}}},
+                "open": {
+                    "on": {
+                        "FINISH": {
+                            "target": "done",
+                            "actions": [{"type": "audit", "params": ["FINISH"]}, "notify"],
+                        }
+                    }
+                },
                 "done": {"type": "final"},
             },
         },
-        actions={"audit": lambda scope, params: calls.append(scope.event["type"])},
+        actions={"audit": calls.append},
     )
 
     class Journal(Host):
@@ -201,7 +208,7 @@ def test_completed_child_token_is_retired():
             "invoke": {
                 "id": "job",
                 "src": "work",
-                "onDone": lambda scope: {"context": {"count": scope.context["count"] + 1}},
+                "onDone": lambda scope, enq: {"context": {"count": scope.context["count"] + 1}},
             },
         }
     )

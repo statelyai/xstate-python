@@ -2,7 +2,7 @@
 
 import asyncio
 
-from xstate import Actor, Machine, Scope, state, transition
+from xstate import Actor, Enqueue, Machine, Scope, state, transition
 
 
 async def download(name: str) -> str:
@@ -10,7 +10,7 @@ async def download(name: str) -> str:
     return f"{name}.csv"
 
 
-def received(scope: Scope) -> dict:
+def received(scope: Scope, enq: Enqueue) -> dict:
     return transition("saved", context={"file": scope.event["output"]})
 
 

@@ -17,7 +17,7 @@ def test_reentrant_and_prestart_sends_are_fifo():
                 "done": {"type": "final"},
             },
         },
-        actions={"queue": lambda scope, params: actor.send("finish")},
+        actions={"queue": lambda: actor.send("finish")},
     )
     actor = Actor(machine)
     actor.send("go")
@@ -93,7 +93,7 @@ def test_checkpoint_embeds_child_and_skips_entry_actions():
                 "c": {"type": "final"},
             },
         },
-        actions={"enter": lambda scope, params: trace.append("entered")},
+        actions={"enter": lambda: trace.append("entered")},
     )
     machine = Machine(
         {
@@ -144,7 +144,7 @@ def service_machine(service):
                         "timeout": 500,
                         "onTimeout": {"target": "timeout"},
                         "onError": {"target": "failed"},
-                        "onDone": lambda scope: {
+                        "onDone": lambda scope, enq: {
                             "target": "success",
                             "context": {"result": scope.event["output"]},
                         },
@@ -216,9 +216,7 @@ def test_async_cleanup_and_ignored_late_completion(exit):
 
 def test_error_snapshot_and_wait_failures():
     async def run():
-        machine = Machine(
-            {"on": {"go": {"actions": ["fail"]}}}, actions={"fail": lambda s, p: 1 / 0}
-        )
+        machine = Machine({"on": {"go": {"actions": ["fail"]}}}, actions={"fail": lambda: 1 / 0})
         actor = Actor(machine).start()
         with pytest.raises(TimeoutError):
             await actor.wait_for(lambda s: False, timeout=0.01)
@@ -254,7 +252,7 @@ def test_callback_messages_cleanup_and_stale_sender():
                                 Effect("send", {"to": "job", "event": {"type": "question", "n": 2}})
                             ]
                         },
-                        "reply": lambda s: {
+                        "reply": lambda s, enq: {
                             "target": "idle",
                             "context": {"value": s.event["data"]},
                         },
@@ -311,7 +309,7 @@ def test_stop_before_task_starts_prevents_execution():
 
 @pytest.mark.parametrize("failure", ["transition", "action"])
 def test_state_recovers_execution_error(failure):
-    def fail(scope, params=None):
+    def fail():
         raise ValueError("invalid")
 
     machine = Machine(
@@ -319,8 +317,12 @@ def test_state_recovers_execution_error(failure):
             "initial": "active",
             "states": {
                 "active": {
-                    "on": {"go": fail if failure == "transition" else {"actions": [fail]}},
-                    "onError": lambda s: {
+                    "on": {
+                        "go": (lambda args, enq: fail())
+                        if failure == "transition"
+                        else {"actions": [fail]}
+                    },
+                    "onError": lambda s, enq: {
                         "target": "failed",
                         "context": {"reason": str(s.event["error"])},
                     },
@@ -378,8 +380,8 @@ def test_action_error_recovers_only_its_parallel_region():
         {
             "type": "parallel",
             "states": {
-                "left": region(lambda s, p: None),
-                "right": region(lambda s, p: 1 / 0),
+                "left": region(lambda: None),
+                "right": region(lambda: 1 / 0),
             },
         }
     )
@@ -397,7 +399,7 @@ def test_stream_and_selector():
         {
             "context": {"n": 0},
             "invoke": {"src": numbers, "input": 3, "onDone": {"context": {"done": True}}},
-            "on": {"number": lambda s: {"context": {"n": s.event["value"]}}},
+            "on": {"number": lambda s, enq: {"context": {"n": s.event["value"]}}},
         }
     )
 

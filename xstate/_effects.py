@@ -7,11 +7,50 @@ import re
 from typing import Any
 
 from ._chart import many
+from .effects import Enqueue
 from .model import Effect, Scope, as_event
 
 
 def resolve(value: Any, scope: Scope):
     return value(scope) if callable(value) else value
+
+
+def run_handler(handler, scope: Scope):
+    if not callable(handler):
+        return handler
+    enq = Enqueue()
+    result = handler(scope, enq)
+    if not enq._effects:
+        return result
+    if result is None:
+        result = {}
+    if not isinstance(result, dict):
+        raise TypeError("An enqueueing handler must return a dictionary or None")
+    return {**result, "effects": [*enq._effects, *many(result.get("effects"))]}
+
+
+def arguments(data: dict) -> tuple[tuple, dict]:
+    """Normalize JSON params and Python calls without consulting the function."""
+    if "params" in data:
+        if "args" in data or "kwargs" in data:
+            raise ValueError("Use either params or args and kwargs")
+        params = data["params"]
+        if isinstance(params, dict):
+            return (), params
+        if isinstance(params, list):
+            return tuple(params), {}
+        return (params,), {}
+    args, kwargs = data.get("args", ()), data.get("kwargs", {})
+    if not isinstance(args, (list, tuple)) or not isinstance(kwargs, dict):
+        raise ValueError("Expected an args array and a kwargs object")
+    return tuple(args), kwargs
+
+
+def call_action(machine, data: dict):
+    fn = data["type"]
+    if isinstance(fn, str):
+        fn = machine.actions[fn]
+    return fn(*data["args"], **data["kwargs"])
 
 
 def milliseconds(value) -> int | float:
@@ -140,14 +179,15 @@ class Effects:
                         )
                     )
             elif kind == "action":
+                args, kwargs = arguments(data)
                 self.pending.append(
                     Effect(
                         "action",
                         {
                             "type": data["type"],
                             "stateId": state_id,
-                            "params": data.get("params"),
-                            "scope": Scope(context, scope.event, scope.input),
+                            "args": args,
+                            "kwargs": kwargs,
                         },
                     )
                 )

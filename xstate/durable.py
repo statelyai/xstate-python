@@ -10,6 +10,7 @@ from dataclasses import dataclass
 from typing import Any
 from urllib.parse import quote
 
+from ._effects import call_action
 from .machine import Machine
 from .model import Effect, Snapshot, as_event
 
@@ -26,11 +27,7 @@ class Operation:
         """Run an action locally inside the host's journaled step."""
         if self.effect.kind != "action":
             raise ValueError("expected an action")
-        data = self.effect.data
-        action = data["type"]
-        if isinstance(action, str):
-            action = machine.actions[action]
-        result = action(data["scope"], data.get("params"))
+        result = call_action(machine, self.effect.data)
         if inspect.isawaitable(result):
             await result
 

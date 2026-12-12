@@ -3,9 +3,10 @@
 from collections.abc import Callable
 from typing import Any, Literal
 
+from .effects import Enqueue
 from .model import Effect, Scope
 
-Handler = Callable[[Scope], dict | None]
+Handler = Callable[[Scope, Enqueue], dict | None]
 Branch = Handler | dict
 Actions = Handler | str | dict | list
 
@@ -14,7 +15,7 @@ def transition(
     target: str | list[str] | None = None,
     *,
     context: dict | None = None,
-    guard: Callable[[Scope], bool] | None = None,
+    guard: Callable[[], bool] | str | dict | None = None,
     effects: list[Effect] | None = None,
     input: Any = None,
     reenter: bool = False,
@@ -51,8 +52,8 @@ def state(
     output: Any = None,
     history: Literal["deep", "shallow"] | None = None,
     target: str | None = None,
-    choice: Handler | None = None,
-    route: bool | dict | Handler | None = None,
+    choice: Callable[[Scope], dict] | None = None,
+    route: bool | dict | Callable[[Scope], bool | dict | None] | None = None,
     description: str | None = None,
     meta: dict | None = None,
 ) -> dict:

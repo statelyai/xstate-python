@@ -14,35 +14,50 @@ python -m pip install .
 
 ## Define a machine
 
-A handler receives the current context and the event. Return a transition to accept the event or `None` to let a parent handle it. Context updates replace the specified top-level fields.
+Transition, entry, and exit handlers take two positional arguments. The first is a `Scope` dataclass with `context`, `event`, `input`, and `output`. The second queues effects. Parameter names are up to you.
 
 ```python
-from xstate import Actor, Machine, Scope, state, transition
+from xstate import Actor, Enqueue, Machine, Scope, state, transition
+
+charges = []
 
 
-def submit(scope: Scope) -> dict | None:
-    if scope.event["quantity"] < 1:
+def can_afford(balance: int, price: int) -> bool:
+    return 0 < price <= balance
+
+
+def charge(*, amount: int) -> None:
+    charges.append(amount)
+
+
+def purchase(args: Scope, enq: Enqueue) -> dict | None:
+    price = args.event["price"]
+    if not can_afford(args.context["balance"], price):
         return None
-    return transition("accepted", context={"quantity": scope.event["quantity"]})
+    enq(charge, amount=price)
+    return transition("purchased")
 
 
 order = Machine(
     {
-        "id": "order",
-        "version": "1",
-        "initial": "draft",
+        "context": {"balance": 10},
+        "initial": "cart",
         "states": {
-            "draft": state(on={"submit": submit}),
-            "accepted": state(type="final", output=lambda s: s.context["quantity"]),
+            "cart": state(on={"buy": purchase}),
+            "purchased": state(type="final"),
         },
     }
 )
 
 with Actor(order) as actor:
-    assert not actor.snapshot.can({"type": "submit", "quantity": 0})
-    actor.send({"type": "submit", "quantity": 3})
-    assert actor.snapshot.output == 3
+    assert not actor.snapshot.can({"type": "buy", "price": 11})
+    assert actor.snapshot.can({"type": "buy", "price": 3})
+    assert charges == []
+    actor.send({"type": "buy", "price": 3})
+    assert charges == [3]
 ```
+
+Return `None` before enqueueing anything to let a parent handle the event. Queueing an effect alone accepts it. Return `transition(context={"balance": 7})` to update a top-level field without leaving the state. For work that can fail or needs a result, use an invocation with `onDone` and `onError`.
 
 The context manager starts the actor and stops it on exit. Use `actor.subscribe(fn)` for snapshots and `actor.on("receipt", fn)` for emitted events. Each returns a subscription with `unsubscribe()`. Use `actor.select(lambda s: s.value).subscribe(fn)` to receive only changes to the state value. An invoked async generator can yield events to the parent until it completes or its state exits.
 
@@ -62,7 +77,19 @@ assert packing.matches("packing")
 assert order.run(["pay", "ship"]).output == {"shipped": True}
 ```
 
-Pass implementations as `actions=`, `guards=`, `actors=`, or `delays=` dictionaries. Named actions and guards take `(scope, params)`. Invoked functions take one input. Replace JavaScript expressions with named sources before import. The loader rejects `@code` and `@expr` and reports the field path. Use `machine.to_json()` for data-only definitions.
+Pass implementations as `actions=`, `guards=`, `actors=`, or `delays=` dictionaries. Named actions and guards receive only arguments you supply. Invoked functions take one input.
+
+| JSON field | Python call |
+| --- | --- |
+| No arguments | `fn()` |
+| `"params": {"amount": 3}` | `fn(amount=3)` |
+| `"params": [3, 5]` | `fn(3, 5)` |
+| `"params": 3` | `fn(3)` |
+| `"args": [3], "kwargs": {"currency": "USD"}` | `fn(3, currency="USD")` |
+
+The `args` and `kwargs` fields are a Python extension. Use them to mix argument styles or pass a dictionary as one positional argument. Omit `params` when you use them.
+
+Replace JavaScript expressions with named sources before import. The loader rejects `@code` and `@expr` and reports the field path. Use `machine.to_json()` for data-only definitions.
 
 ## Run effects
 
@@ -89,7 +116,7 @@ with Actor(reminder, clock=clock) as actor:
     assert received == [{"type": "remind"}]
 ```
 
-Use `raise_event` for internal events in the same step. Use `send` for mailbox delivery and `schedule` with `cancel` for named timers. Delays use milliseconds. An invocation stops when its state exits. A child created with `spawn` runs until completion, explicit `stop`, or parent shutdown.
+Inside a handler, use `enq.raise_event` for internal events in the same step. Use `enq.send` for mailbox delivery and `enq.schedule` with `enq.cancel` for named timers. Delays use milliseconds. An invocation stops when its state exits. A child created with `spawn` runs until completion, explicit `stop`, or parent shutdown.
 
 Start async invocations inside a running asyncio loop. Await `actor.result(timeout=5)` for final output or `actor.wait_for(predicate, timeout=5)` for a snapshot. These wait timeouts use seconds. See [the async download example](examples/download.py) and [callback cleanup tests](tests/test_actor.py).
 

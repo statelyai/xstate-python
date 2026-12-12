@@ -38,8 +38,8 @@ def test_json_named_sources_and_context_order():
     calls = []
     machine = Machine.from_json(
         config,
-        guards={"enabled": lambda s, p: s.context["n"] < p["limit"]},
-        actions={"record": lambda s, p: calls.append(s.context[p["key"]])},
+        guards={"enabled": lambda *, limit: limit > 0},
+        actions={"record": lambda *, key: calls.append(key)},
     )
     config["context"]["n"] = 20
     initial, _ = machine.initial()
@@ -49,8 +49,8 @@ def test_json_named_sources_and_context_order():
     with Actor(machine) as actor:
         actor.send("add")
         assert actor.snapshot.status == "active"
-    assert calls == [2]
-    assert not machine.provide(guards={"enabled": lambda s, p: False}).initial()[0].can("add")
+    assert calls == ["n"]
+    assert not machine.provide(guards={"enabled": lambda *, limit: False}).initial()[0].can("add")
 
 
 @pytest.mark.parametrize(
@@ -90,7 +90,7 @@ def test_pure_branches_and_effect_order():
                 "idle": state(
                     on={
                         "start": transition(
-                            "busy", effects=[action("record"), raise_event("finish")]
+                            "busy", effects=[action("record", "start"), raise_event("finish")]
                         )
                     }
                 ),
@@ -98,7 +98,7 @@ def test_pure_branches_and_effect_order():
                 "done": state(type="final", output=12),
             },
         },
-        actions={"record": lambda scope, params: calls.append(scope.event["type"])},
+        actions={"record": calls.append},
     )
     before, _ = machine.initial()
     after, effects = machine.transition(before, "start")

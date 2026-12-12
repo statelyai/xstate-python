@@ -1,13 +1,27 @@
 """Use inside a Temporal workflow. The workflow owns the signal handler."""
 
 import asyncio
-from dataclasses import asdict
+import inspect
+from collections.abc import Callable
 from datetime import timedelta
+from typing import Any
 
-from temporalio import workflow
+from temporalio import activity, workflow
 from temporalio.exceptions import ActivityError
 
 from ..durable import DurableHost, Operation
+
+
+def action_activity(name: str, fn: Callable[..., Any]) -> Callable:
+    """Register a plain action as a Temporal activity accepting a serialized call."""
+
+    @activity.defn(name=name)
+    async def execute(call: dict) -> None:
+        result = await asyncio.to_thread(fn, *call["args"], **call["kwargs"])
+        if inspect.isawaitable(result):
+            await result
+
+    return execute
 
 
 class TemporalHost(DurableHost):
@@ -34,7 +48,7 @@ class TemporalHost(DurableHost):
         if kind == "action" and isinstance(data["type"], str):
             await workflow.execute_activity(
                 data["type"],
-                {"scope": asdict(data["scope"]), "params": data.get("params")},
+                {"args": data["args"], "kwargs": data["kwargs"]},
                 activity_id=operation.id,
                 start_to_close_timeout=self.timeout,
             )

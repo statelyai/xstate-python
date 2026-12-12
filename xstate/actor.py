@@ -17,6 +17,7 @@ from itertools import count
 from typing import Any, Generic, Protocol, TypeVar
 from uuid import uuid4
 
+from ._effects import call_action
 from .machine import Machine
 from .model import Effect, Snapshot, as_event, event_patterns
 
@@ -388,10 +389,7 @@ class Actor:
         data = effect.data
         match effect.kind:
             case "action":
-                fn = data["type"]
-                if isinstance(fn, str):
-                    fn = self.machine.actions[fn]
-                result = fn(data["scope"], data.get("params"))
+                result = call_action(self.machine, data)
                 if inspect.isawaitable(result):
                     if inspect.iscoroutine(result):
                         result.close()

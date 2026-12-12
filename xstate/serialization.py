@@ -5,6 +5,8 @@ from __future__ import annotations
 import json
 from typing import Any
 
+from ._effects import arguments
+
 _NODE = set(
     """id key type initial states on onDone onError after always choice route
 invoke entry exit meta description tags input timeout onTimeout history target output context""".split()
@@ -50,6 +52,20 @@ def _data(value: Any, path: str = "") -> None:
             _data(item, f"{path}/{i}")
 
 
+def _bind_alias(ref: dict, target: Any, path: str) -> Any:
+    fields = {"params", "args", "kwargs"}
+    supplied = fields & ref.keys()
+    if not supplied:
+        return target
+    if (
+        not isinstance(target, dict)
+        or fields & target.keys()
+        or str(target.get("type")).startswith("@xstate.")
+    ):
+        raise ValueError(f"{path}: ambiguous arguments for alias {ref['type']!r}")
+    return target | {key: ref[key] for key in supplied}
+
+
 def load_definition(definition: str | bytes | dict, sources: dict) -> dict:
     raw = (
         definition
@@ -72,6 +88,7 @@ def load_definition(definition: str | bytes | dict, sources: dict) -> dict:
         name = _object(ref, path).get("type")
         if not isinstance(name, str) or name in seen:
             raise ValueError(f"{path}: invalid or cyclic guard {name!r}")
+        arguments(ref)
         if name == "@xstate.not":
             params = _object(ref.get("params"), path)
             params["guard"] = guard(params.get("guard"), path + "/params/guard", seen)
@@ -81,7 +98,8 @@ def load_definition(definition: str | bytes | dict, sources: dict) -> dict:
         elif name not in (sources.get("guards") or {}):
             if name not in root.get("guards", {}):
                 raise ValueError(f"{path}: missing guard {name!r}")
-            return guard(root["guards"][name]["when"], path, (*seen, name))
+            target = _bind_alias(ref, root["guards"][name]["when"], path)
+            return guard(target, path, (*seen, name))
         return ref
 
     def actions(values: Any, path: str, seen: tuple = ()) -> list:
@@ -90,13 +108,15 @@ def load_definition(definition: str | bytes | dict, sources: dict) -> dict:
             name = _object(action, path).get("type")
             if not isinstance(name, str) or name in seen:
                 raise ValueError(f"{path}: invalid or cyclic action {name!r}")
+            arguments(action)
             if name in _BUILTINS:
                 if _BUILTINS[name] not in action:
                     raise ValueError(f"{path}: {name} requires {_BUILTINS[name]}")
             elif name not in (sources.get("actions") or {}):
                 if name not in root.get("actions", {}):
                     raise ValueError(f"{path}: missing action {name!r}")
-                result.extend(actions(root["actions"][name], path, (*seen, name)))
+                target = _bind_alias(action, root["actions"][name], path)
+                result.extend(actions(target, path, (*seen, name)))
                 continue
             result.append(action)
         return result

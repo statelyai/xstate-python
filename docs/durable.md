@@ -92,8 +92,24 @@ class Review:
         return execution.snapshot.value
 ```
 
-Register named actions and invoked functions as activities. An action receives
-a dictionary with `scope` and `params`. An invoked function receives its input.
+Register each named action on the worker with `action_activity`. The adapter
+unpacks the positional and keyword arguments from the workflow. For example,
+`enq("charge", amount=3)` calls `charge(amount=3)`.
+
+```python
+from xstate.adapters.temporal import action_activity
+
+
+def charge(*, amount: int) -> None:
+    print(amount)
+
+
+activities = [action_activity("charge", charge)]
+```
+
+Pass `activities` to the Temporal worker. Register invoked functions as ordinary
+activities that receive their input. Existing histories with the previous
+action payload format require a compatible worker or a versioned workflow.
 The default activity start-to-close timeout is five minutes.
 Subclass `TemporalHost.execute` to route external sends or emitted events.
 Inline actions and nested machine actors require custom handlers.

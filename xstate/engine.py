@@ -6,7 +6,7 @@ from copy import deepcopy
 from dataclasses import dataclass, replace
 
 from ._chart import Chart, Path, ancestors, many, under
-from ._effects import Effects, resolve
+from ._effects import Effects, arguments, resolve, run_handler
 from .model import Effect, Scope, Snapshot, event_patterns
 
 
@@ -164,20 +164,21 @@ class _Turn:
                 raise ValueError(f"Invariant {name!r} failed")
         return snapshot, self.effects.settle()
 
-    def guard(self, guard, scope):
+    def guard(self, guard):
         if callable(guard):
-            return guard(scope)
+            return guard()
         if isinstance(guard, str):
             guard = {"type": guard}
         name, params = guard["type"], guard.get("params")
         if name == "@xstate.not":
-            return not self.guard(params["guard"], scope)
+            return not self.guard(params["guard"])
         if name == "@xstate.stateIn":
             return self.chart.ids.get(params["stateId"].removeprefix("#")) in self.active
         implementation = self.chart.machine.guards.get(name)
         if implementation is None:
             raise ValueError(f"Unknown guard {name!r}")
-        return implementation(scope, params)
+        args, kwargs = arguments(guard)
+        return implementation(*args, **kwargs)
 
     def candidates(self, path):
         state = self.chart.nodes[path]
@@ -219,7 +220,11 @@ class _Turn:
             if group is False:
                 return False
             for handler in many(group):
-                result = resolve(handler, scope)
+                result = (
+                    resolve(handler, scope)
+                    if always and "choice" in state
+                    else run_handler(handler, scope)
+                )
                 if self.chart.kind[path] == "choice" and (not result or "target" not in result):
                     raise ValueError("A choice must return a target")
                 if result is None:
@@ -233,9 +238,9 @@ class _Turn:
                     for k, v in result.get("matches", {}).items()
                 ):
                     continue
-                if "when" in result and not self.guard(result["when"], scope):
+                if "when" in result and not self.guard(result["when"]):
                     continue
-                if "guard" in result and not self.guard(result["guard"], scope):
+                if "guard" in result and not self.guard(result["guard"]):
                     continue
                 if "reject" in result:
                     if not result["reject"] or result.keys() & {
@@ -268,7 +273,7 @@ class _Turn:
             return []
         if result is True:
             result = {}
-        if "guard" in result and not self.guard(result["guard"], self.scope(path)):
+        if "guard" in result and not self.guard(result["guard"]):
             return []
         source = next(p for p in ancestors(path) if p in self.active)
         return [self.move(source, {"reenter": source == path, **result, "target": target})]
@@ -368,7 +373,7 @@ class _Turn:
         state = self.chart.nodes[p]
         self.source = self.chart.names[p]
         self.context = self.effects.apply(
-            resolve(state.get("exit"), self.scope(p)), self.scope(p), self.source
+            run_handler(state.get("exit"), self.scope(p)), self.scope(p), self.source
         )
         self.source = None
         self.effects.exit(state, self.chart.names[p], self.chart.invokes[p])
@@ -415,7 +420,7 @@ class _Turn:
             if targets.get(p) is not None:
                 self.inputs[name] = resolve(targets[p], self.scope(p))
             scope = self.scope(p)
-            self.context = self.effects.apply(resolve(state.get("entry"), scope), scope, name)
+            self.context = self.effects.apply(run_handler(state.get("entry"), scope), scope, name)
             self.effects.enter(state, name, chart.invokes[p], self.scope(p))
             if chart.kind[p] == "final":
                 self.finish(p)
