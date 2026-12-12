@@ -493,7 +493,11 @@ CASES = [
                         }
                     ),
                     "three": state(
-                        on={"value": lambda s, enq: transition(context={"result": 3 + s.input})}
+                        on={
+                            "value": lambda s, enq: transition(
+                                context={"result": 3 + (s.input or 0)}
+                            )
+                        }
                     ),
                 },
             }

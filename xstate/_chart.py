@@ -35,7 +35,7 @@ class Chart:
         self.names: dict[Path, str] = {}
         self.children: dict[Path, list[Path]] = {}
         self.kind: dict[Path, str] = {}
-        self.invokes: dict[Path, dict[str, dict]] = {}
+        self.invokes: dict[Path, dict[str, dict[str, Any]]] = {}
         self.defaults: dict[Path, tuple[Path, dict]] = {}
         self._index((), config, config.get("id", ""))
         self.order = {p: i for i, p in enumerate(self.nodes)}
@@ -172,7 +172,7 @@ class Chart:
                 raise ValueError(f"Conflicting targets {target!r} at {self.names[source]!r}")
         return paths
 
-    def active(self, value: str | dict) -> set[Path]:
+    def active(self, value: str | dict[str, Any]) -> set[Path]:
         active = set()
 
         def walk(path, part):

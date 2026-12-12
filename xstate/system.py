@@ -7,7 +7,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from .machine import Machine, Step
-from .model import Effect, Event, Snapshot, as_event
+from .model import Effect, Event, Snapshot
 
 Address = tuple[str, ...]
 
@@ -48,9 +48,9 @@ class System:
     def snapshot(self, address: Address = ()) -> Snapshot:
         return self._actors[address].snapshot
 
-    def send(self, event: str | Event, *, to: Address = ()) -> Result:
+    def send(self, event: object, *, to: Address = ()) -> Result:
         turn = _Turn(self)
-        turn.enqueue(to, as_event(event))
+        turn.enqueue(to, self._actors[to].machine.encode_event(event))
         return turn.finish()
 
     def advance(self, milliseconds: float) -> Result:

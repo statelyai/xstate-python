@@ -66,7 +66,9 @@ def _bind_alias(ref: dict, target: Any, path: str) -> Any:
     return target | {key: ref[key] for key in supplied}
 
 
-def load_definition(definition: str | bytes | dict, sources: dict) -> dict:
+def load_definition(
+    definition: str | bytes | dict[str, Any], sources: dict[str, Any]
+) -> dict[str, Any]:
     raw = (
         definition
         if isinstance(definition, (str, bytes))

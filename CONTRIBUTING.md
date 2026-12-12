@@ -5,7 +5,8 @@ Use Python 3.11 or later. Run commands from the repository root.
 ```sh
 python -m venv .venv
 source .venv/bin/activate
-python -m pip install -e '.[test]'
+python -m pip install -e '.[test,typing,validation]'
+python tests/typing/check.py
 python -m pytest
 ruff check
 ruff format --check

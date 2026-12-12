@@ -5,14 +5,15 @@ from __future__ import annotations
 import inspect
 import time
 from collections import deque
+from collections.abc import Sequence
 from copy import deepcopy
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, Generic
 from urllib.parse import quote
 
 from ._effects import call_action
 from .machine import Machine
-from .model import Effect, Snapshot, as_event
+from .model import C, E, Effect, InputT, OutputT, Snapshot
 
 
 @dataclass(frozen=True)
@@ -37,7 +38,7 @@ class OperationReceipt:
     """The operation a host accepted and any immediate replies it captured."""
 
     operation: Operation
-    replies: tuple[dict, ...] = ()
+    replies: tuple[dict[str, Any], ...] = ()
 
 
 class DurableHost:
@@ -47,7 +48,7 @@ class DurableHost:
         """Accept one operation and return the journaled receipt."""
         raise NotImplementedError(f"unhandled effect: {operation.effect.kind}")
 
-    async def wait_for_event(self, id: str) -> dict:
+    async def wait_for_event(self, id: str) -> dict[str, Any]:
         """Return the external event journaled under this wait ID."""
         raise NotImplementedError("host needs a mailbox")
 
@@ -56,10 +57,10 @@ class DurableHost:
         return time.time_ns() // 1_000_000
 
 
-class Durable:
+class Durable(Generic[C, E, OutputT, InputT]):
     """Drive one execution. Each successful turn is a checkpoint boundary."""
 
-    def __init__(self, machine: Machine, host: DurableHost):
+    def __init__(self, machine: Machine[C, E, InputT, OutputT], host: DurableHost):
         self.machine = machine
         self.host = host
         self.address = quote(machine.config.get("id", "(machine)"), safe="")
@@ -67,18 +68,18 @@ class Durable:
         self._state: Snapshot | None = None
         self._index = 0
         self._waits = 0
-        self._inbox: deque[dict] = deque()
-        self._timers: dict[str, dict] = {}
+        self._inbox: deque[dict[str, Any]] = deque()
+        self._timers: dict[str, dict[str, Any]] = {}
         self._children: dict[str, str] = {}
         self._busy = False
 
     @property
-    def snapshot(self) -> Snapshot:
+    def snapshot(self) -> Snapshot[C, E, OutputT]:
         if self._state is None:
             raise RuntimeError("call start or restore first")
         return self._state
 
-    def checkpoint(self) -> dict:
+    def checkpoint(self) -> dict[str, Any]:
         if self._busy:
             raise RuntimeError("cannot checkpoint during effect execution")
         return deepcopy(
@@ -94,7 +95,7 @@ class Durable:
             }
         )
 
-    async def restore(self, checkpoint: dict) -> Snapshot:
+    async def restore(self, checkpoint: dict[str, Any]) -> Snapshot[C, E, OutputT]:
         """Re-arm timers. Previously accepted children remain host-owned."""
         self._require_fresh()
         if (checkpoint["address"], checkpoint["version"]) != self._identity:
@@ -122,17 +123,19 @@ class Durable:
         if self._state is not None or self._busy:
             raise RuntimeError("execution already started")
 
-    async def start(self, input: Any = None) -> Snapshot:
+    async def start(self, input: InputT | None = None) -> Snapshot[C, E, OutputT]:
         self._require_fresh()
         return await self._commit(*self.machine.initial(input))
 
-    async def send(self, event: str | dict) -> Snapshot:
+    async def send(self, event: E) -> Snapshot[C, E, OutputT]:
         """Accept one host event. Apply captured replies with step()."""
+        return await self._receive(self.machine.encode_event(event))
+
+    async def _receive(self, event: dict[str, Any]) -> Snapshot[C, E, OutputT]:
         if self._busy:
             raise RuntimeError("concurrent durable turns")
         if self.snapshot.status != "active":
             return self.snapshot
-        event = as_event(event)
         kind = event["type"]
         if kind == "xstate.timer":
             timer = self._timers.get(event["id"])
@@ -142,7 +145,7 @@ class Durable:
                 delivery = Effect("send", {"to": timer["to"], "event": timer["event"]})
                 return await self._commit(self.snapshot, [delivery], fired=timer["id"])
             return await self._commit(
-                *self.machine.transition(self.snapshot, timer["event"]), fired=timer["id"]
+                *self.machine.transition_wire(self.snapshot, timer["event"]), fired=timer["id"]
             )
         if kind in {
             "xstate.done.actor",
@@ -157,17 +160,17 @@ class Durable:
             event["actorId"] if kind in ("xstate.done.actor", "xstate.error.actor") else None
         )
         return await self._commit(
-            *self.machine.transition(self.snapshot, event), completed=completed
+            *self.machine.transition_wire(self.snapshot, event), completed=completed
         )
 
-    async def step(self) -> Snapshot:
+    async def step(self) -> Snapshot[C, E, OutputT]:
         """Consume the next captured reply or wait for an external event."""
         if self._busy:
             raise RuntimeError("concurrent durable turns")
         if self.snapshot.status != "active":
             return self.snapshot
         if self._inbox:
-            state = await self.send(self._inbox[0])
+            state = await self._receive(self._inbox[0])
             self._inbox.popleft()
             return state
         self._busy = True
@@ -175,11 +178,11 @@ class Durable:
             event = await self.host.wait_for_event(f"event:{self._waits}")
         finally:
             self._busy = False
-        state = await self.send(event)
+        state = await self._receive(event)
         self._waits += 1
         return state
 
-    async def run(self, input: Any = None) -> Any:
+    async def run(self, input: InputT | None = None) -> OutputT | None:
         await self.start(input)
         while self.snapshot.status == "active":
             await self.step()
@@ -187,7 +190,7 @@ class Durable:
             raise RuntimeError(self.snapshot.error or self.snapshot.status)
         return self.snapshot.output
 
-    def _schedule(self, key: str, timer: dict, delay: int) -> Operation:
+    def _schedule(self, key: str, timer: dict[str, Any], delay: int) -> Operation:
         firing = {"type": "xstate.timer", "id": timer["id"], "occurrence": timer["occurrence"]}
         effect = Effect(
             "schedule", {"id": timer["id"], "delay": delay, "event": firing, "due": timer["due"]}
@@ -195,7 +198,10 @@ class Durable:
         return Operation(key, self.address, effect)
 
     async def _accept(self, operation: Operation) -> OperationReceipt:
-        receipt = await self.host.execute(operation)
+        return self._check_receipt(operation, await self.host.execute(operation))
+
+    @staticmethod
+    def _check_receipt(operation: Operation, receipt: object) -> OperationReceipt:
         if not isinstance(receipt, OperationReceipt):
             raise TypeError("DurableHost.execute must return an OperationReceipt")
         if (receipt.operation.id, receipt.operation.address) != (
@@ -208,17 +214,17 @@ class Durable:
     async def _commit(
         self,
         state: Snapshot,
-        effects: list[Effect],
+        effects: Sequence[Effect],
         *,
         fired: str | None = None,
         completed: str | None = None,
-    ) -> Snapshot:
+    ) -> Snapshot[C, E, OutputT]:
         self._busy = True
         timers = self._timers.copy()
         children = self._children.copy()
         if completed is not None:
             children.pop(completed)
-        replies: list[dict] = []
+        replies: list[dict[str, Any]] = []
         if fired is not None:
             timers.pop(fired)
         try:
@@ -228,6 +234,7 @@ class Durable:
                 if effect.kind == "send" and data.get("to", "#_self") == "#_self":
                     replies.append(data["event"])
                     continue
+                timer = None
                 op = Operation(key, self.address, effect)
                 if effect.kind == "schedule":
                     timer_id = data.get("id")
@@ -249,7 +256,7 @@ class Durable:
                 elif effect.kind == "stop":
                     children.pop(data["id"], None)
                 receipt = await self._accept(op)
-                if effect.kind == "schedule":
+                if timer is not None:
                     accepted = receipt.operation.effect.data
                     timers[accepted["id"]] = {**timer, "due": accepted["due"]}
                 replies.extend(receipt.replies)

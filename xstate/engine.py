@@ -4,10 +4,16 @@ from __future__ import annotations
 
 from copy import deepcopy
 from dataclasses import dataclass, replace
+from typing import TYPE_CHECKING, Any, Literal, overload
+
+if TYPE_CHECKING:
+    from .machine import Machine, Step
 
 from ._chart import Chart, Path, ancestors, many, under
-from ._effects import Effects, arguments, resolve, run_handler
+from ._effects import Effects, OwnedEffect, arguments, resolve, run_handler
 from .model import Effect, Scope, Snapshot, event_patterns
+
+LiveStep = tuple[Snapshot, list[OwnedEffect]]
 
 
 @dataclass
@@ -19,28 +25,33 @@ class _Move:
 
 
 class Engine(Chart):
-    def __init__(self, machine):
+    def __init__(self, machine: Machine) -> None:
         self.machine = machine
         super().__init__(machine.config)
         self.limit = machine.config.get("options", {}).get("maxIterations", 10000)
 
-    def initial(self, input):
+    def initial(self, input: Any) -> Step:
         return self._initial(input)
 
-    def initial_live(self, input):
-        return self._initial(input, owned=True)
+    def initial_live(self, input: Any) -> LiveStep:
+        if self.machine._validate:
+            self.machine._validate("input", input)
+        return self.machine._checked(self._initial(input, owned=True))
 
     def _initial(self, input, *, owned=False):
+        input = self.machine._input(input)
         event = {"type": "xstate.init", "input": input}
         context = resolve(self.machine.config.get("context", {}), Scope({}, event, input))
-        turn = _Turn(self, Snapshot({}, deepcopy(context)), event, initial=True)
+        turn = _Turn(
+            self, Snapshot({}, deepcopy(self.machine._context(context))), event, initial=True
+        )
         turn.enter({(): None})
         return turn.settle(owned=owned)
 
-    def transition(self, snapshot, event):
+    def transition(self, snapshot: Snapshot, event: dict[str, Any]) -> Step:
         return self._run(_Turn(self, snapshot, event), snapshot, event)
 
-    def transition_live(self, snapshot, event):
+    def transition_live(self, snapshot: Snapshot, event: dict[str, Any]) -> LiveStep:
         if snapshot.status != "active":
             return snapshot, []
         if self.machine._validate:
@@ -54,6 +65,24 @@ class Engine(Chart):
             return self.recover(snapshot, error, turn.source, owned=True)
         return self.machine._checked(step)
 
+    @overload
+    def recover(
+        self,
+        snapshot: Snapshot,
+        error: Exception,
+        source: str | None = None,
+        *,
+        owned: Literal[True],
+    ) -> LiveStep: ...
+    @overload
+    def recover(
+        self,
+        snapshot: Snapshot,
+        error: Exception,
+        source: str | None = None,
+        *,
+        owned: Literal[False] = False,
+    ) -> Step: ...
     def recover(self, snapshot, error, source=None, *, owned=False):
         """Discard failed work and select an error handler on the original configuration."""
         path = self.ids.get(source, ())
@@ -94,7 +123,7 @@ class Engine(Chart):
             turn.take(moves)
         return turn.settle(owned=owned)
 
-    def check(self, snapshot, event):
+    def check(self, snapshot: Snapshot, event: dict[str, Any]) -> dict[str, Any]:
         if snapshot.status != "active":
             return {"status": "unhandled"}
         turn = _Turn(self, snapshot, event)
@@ -125,6 +154,7 @@ class _Turn:
         self.source: str | None = None
         self.active = set() if initial else chart.active(snapshot.value)
         self.context = snapshot.context
+        self._payload_event: dict | None = None
         self.inputs = snapshot.inputs.copy()
         self.outputs = snapshot.outputs.copy()
         self.history = snapshot.history.copy()
@@ -139,7 +169,7 @@ class _Turn:
             self.chart.value(self.active),
             self.context,
             status="done" if self.done else "active",
-            output=self.output,
+            output=self.chart.machine._output(self.output) if self.done else self.output,
             inputs=self.inputs.copy(),
             history=self.history.copy(),
             outputs=self.outputs.copy(),
@@ -148,7 +178,10 @@ class _Turn:
         )
 
     def scope(self, path):
-        return Scope(self.context, self.event, self.inputs.get(self.chart.names[path]))
+        if self.event is not self._payload_event:
+            self._payload = self.chart.machine._payload(self.event)
+            self._payload_event = self.event
+        return Scope(self.context, self._payload, self.inputs.get(self.chart.names[path]))
 
     def settle(self, *, owned=False):
         cursor = 0
@@ -234,7 +267,7 @@ class _Turn:
                 result = (
                     resolve(handler, scope)
                     if always and "choice" in state
-                    else run_handler(handler, scope)
+                    else run_handler(handler, scope, self.chart.machine)
                 )
                 if self.chart.kind[path] == "choice" and (not result or "target" not in result):
                     raise ValueError("A choice must return a target")
@@ -385,7 +418,9 @@ class _Turn:
         state = self.chart.nodes[p]
         self.source = self.chart.names[p]
         self.context = self.effects.apply(
-            run_handler(state.get("exit"), self.scope(p)), self.scope(p), self.source
+            run_handler(state.get("exit"), self.scope(p), self.chart.machine),
+            self.scope(p),
+            self.source,
         )
         self.source = None
         self.effects.exit(state, self.chart.names[p], self.chart.invokes[p])
@@ -432,7 +467,9 @@ class _Turn:
             if targets.get(p) is not None:
                 self.inputs[name] = resolve(targets[p], self.scope(p))
             scope = self.scope(p)
-            self.context = self.effects.apply(run_handler(state.get("entry"), scope), scope, name)
+            self.context = self.effects.apply(
+                run_handler(state.get("entry"), scope, self.chart.machine), scope, name
+            )
             self.effects.enter(state, name, chart.invokes[p], self.scope(p))
             if chart.kind[p] == "final":
                 self.finish(p)

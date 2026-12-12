@@ -6,18 +6,42 @@ This rewrite targets `xstate@6.0.0-beta.12`. It changes the previous Python API.
 
 ## Install from source
 
-Use Python 3.11 or later. The core uses the standard library.
+Use Python 3.11 or later. The core depends on `typing-extensions`.
 
 ```sh
 python -m pip install .
 ```
 
-## Define a machine
+## Typed machines
+
+Read the [agent guide](xstate/agents.md) and [complete checkout example](xstate/checkout.py).
+The installed package includes both files.
+
+```sh
+python -m xstate.docs
+python -m xstate.docs --example
+python -m xstate.checkout
+```
+
+```python
+from xstate import Actor
+from xstate.checkout import Purchase, machine
+
+with Actor(machine) as actor:
+    actor.send(Purchase(price=3))
+    assert actor.snapshot.context.balance == 7
+```
+
+Use `Machine[Account, Purchase | Cancel]` and `on(Purchase, purchase)` to check
+event payloads and handler arguments. For runtime validation, install
+`.[validation]` and pass `pydantic=True` with the record types.
+
+## Define a machine with dictionaries
 
 Transition, entry, and exit handlers take two positional arguments. The first is a `Scope` dataclass with `context`, `event`, `input`, and `output`. The second queues effects. Parameter names are up to you.
 
 ```python
-from xstate import Actor, Enqueue, Machine, Scope, state, transition
+from xstate import Actor, Enqueue, Machine, Scope, Transition, state, transition
 
 charges = []
 
@@ -30,7 +54,7 @@ def charge(*, amount: int) -> None:
     charges.append(amount)
 
 
-def purchase(scope: Scope, enq: Enqueue) -> dict | None:
+def purchase(scope: Scope, enq: Enqueue) -> Transition | None:
     price = scope.event["price"]
     if not can_afford(scope.context["balance"], price):
         return None
@@ -63,7 +87,7 @@ The context manager starts the actor and stops it on exit. Use `actor.subscribe(
 
 ## Import XState JSON
 
-Pass the output of JavaScript's `machineToJSON` as a dictionary, string, or bytes. The JSON form uses XState's field names, including `onDone` and `onError`.
+Pass the output of JavaScript's `machineToJSON` as a dictionary, JSON string, bytes, or `pathlib.Path`. The JSON form uses XState's field names, including `onDone` and `onError`.
 
 ```python
 from pathlib import Path

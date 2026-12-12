@@ -14,12 +14,13 @@ from collections.abc import AsyncIterator, Callable
 from copy import deepcopy
 from dataclasses import dataclass, field, replace
 from itertools import count
-from typing import Any, Generic, Protocol, TypeVar
+from typing import Any, Generic, Protocol, TypeGuard, TypeVar
 from uuid import uuid4
 
+from ._codec import encode
 from ._effects import call_action
 from .machine import Machine
-from .model import Effect, Snapshot, as_event, event_patterns
+from .model import C, E, Effect, InputT, OutputT, Snapshot, as_event, event_patterns
 
 _RESERVED = {
     "xstate.after",
@@ -115,8 +116,8 @@ class CallbackScope:
     """Input and communication hooks provided to a callback invocation."""
 
     input: Any
-    receive: Callable[[Callable[[dict], None]], None]
-    send_back: Callable[[str | dict], None]
+    receive: Callable[[Callable[[dict[str, Any]], None]], None]
+    send_back: Callable[[str | dict[str, Any]], None]
 
 
 @dataclass(frozen=True)
@@ -138,18 +139,28 @@ class _Child:
     session: str
     registry_key: str | None = None
     actor: Actor | None = None
-    task: asyncio.Future | None = None
-    receivers: list[Callable[[dict], None]] = field(default_factory=list)
+    task: asyncio.Future[Any] | None = None
+    receivers: list[Callable[[dict[str, Any]], None]] = field(
+        default_factory=list[Callable[[dict[str, Any]], None]]
+    )
     cleanup: Callable[[], None] | None = None
 
 
 @dataclass
 class _Timer:
-    data: dict
+    data: dict[str, Any]
     handle: Handle | None = None
 
 
-def _notify(callback, *args):
+def _is_machine(logic: object) -> TypeGuard[Machine]:
+    return isinstance(logic, Machine)
+
+
+def _is_stream(result: object) -> TypeGuard[AsyncIterator[Any]]:
+    return isinstance(result, AsyncIterator)
+
+
+def _notify(callback: Callable[..., Any] | None, *args: Any) -> None:
     if callback is not None:
         try:
             callback(*args)
@@ -158,11 +169,16 @@ def _notify(callback, *args):
 
 
 T = TypeVar("T")
+RestoreContext = TypeVar("RestoreContext")
+RestoreEvent = TypeVar("RestoreEvent")
+RestoreInput = TypeVar("RestoreInput")
+RestoreOutput = TypeVar("RestoreOutput")
 
 
 @dataclass(frozen=True)
 class Selection(Generic[T]):
     actor: Actor
+    lock: threading.RLock
     selector: Callable[[Snapshot], T]
     equal: Callable[[T, T], bool]
 
@@ -179,25 +195,33 @@ class Selection(Generic[T]):
                 current = value
                 listener(value)
 
-        with self.actor._lock:
+        with self.lock:
             current = self.get()
             return self.actor.subscribe(update)
 
 
-class Actor:
+class ActorRef(Protocol[C, E, OutputT]):
+    """The read and send interface accepted by consumers of a local actor."""
+
+    @property
+    def snapshot(self) -> Snapshot[C, E, OutputT]: ...
+    def send(self, event: E) -> None: ...
+
+
+class Actor(Generic[C, E, OutputT, InputT]):
     """Run one machine. All sends within an actor tree share a reentrant lock."""
 
     def __init__(
         self,
-        machine: Machine,
+        machine: Machine[C, E, InputT, OutputT],
         *,
-        input: Any = None,
+        input: InputT | None = None,
         id: str | None = None,
         clock: Clock | None = None,
         registry_key: str | None = None,
-        on_rejected_event: Callable[[dict], None] | None = None,
+        on_rejected_event: Callable[[dict[str, Any]], None] | None = None,
         _parent: Actor | None = None,
-        _checkpoint: dict | None = None,
+        _checkpoint: dict[str, Any] | None = None,
     ):
         self.machine = machine
         self.clock = clock or _Clock()
@@ -213,23 +237,23 @@ class Actor:
         self._processing = False
         self._drain_scheduled = False
         self._loop: asyncio.AbstractEventLoop | None = None
-        self._mailbox: deque[tuple[dict, _Child | None]] = deque()
+        self._mailbox: deque[tuple[dict[str, Any], _Child | None]] = deque()
         self._observers: list[_Observer] = []
-        self._listeners: dict[str, list[Callable]] = {}
+        self._listeners: dict[str, list[Callable[[dict[str, Any]], None]]] = {}
         self._children: dict[str, _Child] = {}
         self._timers: dict[str, _Timer] = {}
         self._checkpoint = _checkpoint
         if _checkpoint is None:
-            if machine._validate:
-                machine._validate("input", input)
-            self._snapshot, self._effects = machine._engine.initial_live(input)
-            machine._checked((self._snapshot, []))
+            self._snapshot, self._effects = machine.live_engine.initial_live(input)
         else:
             self._snapshot = machine.restore(_checkpoint["snapshot"])
             self._effects = []
 
+    def get_snapshot(self) -> Snapshot[C, E, OutputT]:
+        return self._snapshot
+
     @property
-    def snapshot(self) -> Snapshot:
+    def snapshot(self) -> Snapshot[C, E, OutputT]:
         return self._snapshot
 
     @property
@@ -238,21 +262,23 @@ class Actor:
             return {k: c.actor for k, c in self._children.items() if c.actor is not None}
 
     def select(
-        self, selector: Callable[[Snapshot], T], equal: Callable[[T, T], bool] = operator.eq
+        self,
+        selector: Callable[[Snapshot[C, E, OutputT]], T],
+        equal: Callable[[T, T], bool] = operator.eq,
     ) -> Selection[T]:
-        return Selection(self, selector, equal)
+        return Selection(self, self._lock, selector, equal)
 
     def lookup(self, key: str) -> Actor | None:
         with self._lock:
             return self._registry.get(key)
 
-    def __enter__(self) -> Actor:
+    def __enter__(self) -> Actor[C, E, OutputT, InputT]:
         return self.start()
 
-    def __exit__(self, *exc) -> None:
+    def __exit__(self, *exc: object) -> None:
         self.stop()
 
-    def start(self) -> Actor:
+    def start(self) -> Actor[C, E, OutputT, InputT]:
         with self._lock:
             if self._phase == "closed":
                 raise RuntimeError("Cannot restart a stopped actor")
@@ -300,7 +326,7 @@ class Actor:
 
     def subscribe(
         self,
-        callback: Callable[[Snapshot], None] | None = None,
+        callback: Callable[[Snapshot[C, E, OutputT]], None] | None = None,
         *,
         error: Callable[[Any], None] | None = None,
         complete: Callable[[], None] | None = None,
@@ -313,30 +339,32 @@ class Actor:
                 self._observers.append(observer)
         return self._subscription(self._observers, observer)
 
-    def on(self, type: str, callback: Callable[[dict], None]) -> Subscription:
+    def on(self, type: str, callback: Callable[[dict[str, Any]], None]) -> Subscription:
         with self._lock:
             listeners = self._listeners.setdefault(type, [])
             if self._phase != "closed":
                 listeners.append(callback)
         return self._subscription(listeners, callback)
 
-    def _subscription(self, collection: list, item: Any) -> Subscription:
-        def remove():
+    def _subscription(self, collection: list[Any], item: Any) -> Subscription:
+        def remove() -> None:
             with self._lock:
                 if item in collection:
                     collection.remove(item)
 
         return Subscription(remove)
 
-    def send(self, event: str | dict) -> None:
-        event = as_event(event)
+    def send(self, event: E) -> None:
+        self._send_data(self.machine.encode_event(event))
+
+    def _send_data(self, event: dict[str, Any]) -> None:
         private = self.machine.config.get("internalEvents", ())
         if event["type"] in _RESERVED or any(k in private for k in event_patterns(event["type"])):
             _notify(self._on_rejected_event, {"event": event, "reason": "internalEvent"})
             return
         self._enqueue(event.copy())
 
-    def _enqueue(self, event: dict, source: _Child | None = None) -> None:
+    def _enqueue(self, event: dict[str, Any], source: _Child | None = None) -> None:
         with self._lock:
             if self._phase != "closed":
                 self._mailbox.append((event, source))
@@ -383,8 +411,8 @@ class Actor:
         finally:
             self._processing = False
 
-    def _step(self, event: dict | None = None) -> None:
-        engine = self.machine._engine
+    def _step(self, event: dict[str, Any] | None = None) -> None:
+        engine = self.machine.live_engine
         if event is None:
             effects, self._effects = self._effects, []
         else:
@@ -448,7 +476,7 @@ class Actor:
             case _:
                 raise ValueError(f"Unknown effect: {effect.kind}")
 
-    def _deliver(self, data: dict) -> None:
+    def _deliver(self, data: dict[str, Any]) -> None:
         target = data.get("to", "#_self")
         if target == "#_self":
             self._enqueue(as_event(data["event"]))
@@ -473,7 +501,7 @@ class Actor:
                         child,
                     )
 
-    def _schedule(self, data: dict) -> None:
+    def _schedule(self, data: dict[str, Any]) -> None:
         if data.get("id") is None:
             data = {**data, "id": uuid4().hex}
         key = data["id"]
@@ -483,7 +511,7 @@ class Actor:
             data = {**data, "due": now + data["delay"]}
         timer = self._timers[key] = _Timer(data)
 
-        def fire():
+        def fire() -> None:
             with self._lock:
                 if self._timers.get(key) is timer:
                     del self._timers[key]
@@ -524,7 +552,7 @@ class Actor:
                     loop.call_soon_threadsafe(child.task.cancel)
 
     def _invoked_source(self, key: str) -> Any:
-        chart = self.machine._engine
+        chart = self.machine.live_engine
         for path in chart.active(self.snapshot.value):
             if key in chart.invokes[path]:
                 return chart.invokes[path][key]["src"]
@@ -532,7 +560,7 @@ class Actor:
             f"No active invocation for child {key!r}. Register spawned actors by name."
         )
 
-    def _spawn(self, data: dict) -> None:
+    def _spawn(self, data: dict[str, Any]) -> None:
         key, src = data["id"], data["src"]
         if src is None:
             src = self._invoked_source(key)
@@ -548,7 +576,7 @@ class Actor:
             data.get("registryKey"),
         )
 
-        def signal(type: str, **payload):
+        def signal(type: str, **payload: Any) -> None:
             event = {
                 "type": type,
                 "actorId": key,
@@ -557,10 +585,10 @@ class Actor:
             }
             self._enqueue(event, child)
 
-        def done(output):
+        def done(output: Any) -> None:
             signal("xstate.done.actor", output=output)
 
-        def failed(error):
+        def failed(error: Any) -> None:
             signal("xstate.error.actor", error=error)
 
         if data.get("timeout") is not None:
@@ -571,7 +599,7 @@ class Actor:
                     "event": {"type": "xstate.timeout.actor", "actorId": key},
                 }
             )
-        if isinstance(logic, Machine):
+        if _is_machine(logic):
             try:
                 actor = child.actor = Actor(
                     logic,
@@ -587,11 +615,11 @@ class Actor:
                 return
             child.session = actor.session_id
 
-            def update(snapshot):
+            def update(snapshot: Snapshot) -> None:
                 if child.sync and snapshot.status == "active":
                     signal("xstate.snapshot.actor", snapshot=snapshot)
 
-            def complete():
+            def complete() -> None:
                 if actor.snapshot.status == "done":
                     done(actor.snapshot.output)
 
@@ -607,7 +635,7 @@ class Actor:
             try:
                 if isinstance(logic, _Callback):
 
-                    def send_back(event):
+                    def send_back(event: Any) -> None:
                         with self._lock:
                             if self._children.get(key) is child:
                                 self.send(event)
@@ -620,7 +648,7 @@ class Actor:
                         _notify(cleanup)
                     return
                 result = logic(child.input)
-                if isinstance(result, AsyncIterator):
+                if _is_stream(result):
                     result = self._consume(child, result)
                 if not inspect.isawaitable(result):
                     done(result)
@@ -636,7 +664,7 @@ class Actor:
                 failed(exc)
                 return
 
-            def finished(task):
+            def finished(task: asyncio.Future[Any]) -> None:
                 try:
                     output = task.result()
                 except asyncio.CancelledError:
@@ -648,7 +676,7 @@ class Actor:
 
             child.task.add_done_callback(finished)
 
-    async def _consume(self, child: _Child, stream: AsyncIterator) -> None:
+    async def _consume(self, child: _Child, stream: AsyncIterator[Any]) -> None:
         try:
             async for event in stream:
                 with self._lock:
@@ -662,27 +690,30 @@ class Actor:
                 await stream.aclose()
 
     async def wait_for(
-        self, predicate: Callable[[Snapshot], bool], timeout: float | None = None
-    ) -> Snapshot:
+        self, predicate: Callable[[Snapshot[C, E, OutputT]], bool], timeout: float | None = None
+    ) -> Snapshot[C, E, OutputT]:
         """Wait for a matching snapshot. Timeout is in seconds."""
         loop = asyncio.get_running_loop()
-        future: asyncio.Future[Snapshot] = loop.create_future()
+        future: asyncio.Future[Snapshot[C, E, OutputT]] = loop.create_future()
 
-        def settle(snapshot=None, error=None):
+        def settle(
+            snapshot: Snapshot[C, E, OutputT] | None = None, error: Exception | None = None
+        ) -> None:
             if not future.done():
                 if error is not None:
                     future.set_exception(error)
                 else:
+                    assert snapshot is not None
                     future.set_result(snapshot)
 
-        def check(snapshot):
+        def check(snapshot: Snapshot[C, E, OutputT]) -> None:
             try:
                 if predicate(snapshot):
                     loop.call_soon_threadsafe(settle, snapshot)
             except Exception as exc:
                 loop.call_soon_threadsafe(settle, None, exc)
 
-        def failed(error):
+        def failed(error: Any) -> None:
             exc = error if isinstance(error, Exception) else RuntimeError(error)
             loop.call_soon_threadsafe(settle, None, exc)
 
@@ -699,10 +730,10 @@ class Actor:
         finally:
             subscription.unsubscribe()
 
-    async def result(self, timeout: float | None = None) -> Any:
+    async def result(self, timeout: float | None = None) -> OutputT | None:
         return (await self.wait_for(lambda s: s.status == "done", timeout)).output
 
-    def get_persisted_snapshot(self) -> dict:
+    def get_persisted_snapshot(self) -> dict[str, Any]:
         """Checkpoint a started actor. Pending function invocations restart on restore."""
         with self._lock:
             if self._phase == "new":
@@ -719,7 +750,7 @@ class Actor:
                         raise ValueError(f"Register child {key!r} by name before checkpointing")
                 entry = {
                     "src": src,
-                    "input": deepcopy(child.input),
+                    "input": deepcopy(encode(child.input)),
                     "syncSnapshot": child.sync,
                     "registryKey": child.registry_key,
                 }
@@ -733,6 +764,11 @@ class Actor:
                 "timers": [deepcopy(timer.data) for timer in self._timers.values()],
             }
 
-    @classmethod
-    def restore(cls, machine: Machine, data: dict, *, clock: Clock | None = None) -> Actor:
-        return cls(machine, id=data["id"], clock=clock, _checkpoint=deepcopy(data))
+    @staticmethod
+    def restore(
+        machine: Machine[RestoreContext, RestoreEvent, RestoreInput, RestoreOutput],
+        data: dict[str, Any],
+        *,
+        clock: Clock | None = None,
+    ) -> Actor[RestoreContext, RestoreEvent, RestoreOutput, RestoreInput]:
+        return Actor(machine, id=data["id"], clock=clock, _checkpoint=deepcopy(data))

@@ -5,9 +5,14 @@ from __future__ import annotations
 import math
 import re
 from dataclasses import dataclass
-from typing import Any
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:
+    from .machine import Machine
 
 from ._chart import many
+from ._codec import update
+from .authoring import config
 from .effects import Enqueue
 from .model import Effect, Scope, as_event
 
@@ -20,14 +25,14 @@ class OwnedEffect:
 
 
 def resolve(value: Any, scope: Scope):
-    return value(scope) if callable(value) else value
+    return config(value(scope)) if callable(value) else value
 
 
-def run_handler(handler, scope: Scope):
+def run_handler(handler, scope: Scope, machine):
     if not callable(handler):
         return handler
-    enq = Enqueue()
-    result = handler(scope, enq)
+    enq = Enqueue(machine.encode_event)
+    result = config(handler(scope, enq))
     if not enq._effects:
         return result
     if result is None:
@@ -56,7 +61,7 @@ def arguments(data: dict) -> tuple[tuple, dict]:
     return tuple(args), kwargs
 
 
-def call_action(machine, data: dict):
+def call_action(machine: Machine, data: dict[str, Any]) -> Any:
     fn = data["type"]
     if isinstance(fn, str):
         fn = machine.actions[fn]
@@ -159,7 +164,7 @@ class Effects:
             return context
         if isinstance(result, dict) and "type" not in result:
             if "context" in result:
-                context = context | resolve(result["context"], scope)
+                context = update(context, resolve(result["context"], scope))
             actions = many(result.get("actions")) + many(result.get("effects"))
         else:
             actions = many(result)
@@ -177,8 +182,8 @@ class Effects:
                 else:
                     kind = "action"
             if kind == "assign":
-                context = context | resolve(
-                    data["context"], Scope(context, scope.event, scope.input)
+                context = update(
+                    context, resolve(data["context"], Scope(context, scope.event, scope.input))
                 )
             elif kind == "raise":
                 event = as_event(data["event"])
@@ -213,4 +218,4 @@ class Effects:
                 )
             else:
                 self.append(Effect(kind, data), state_id)
-        return context
+        return self.machine._context(context) if self.machine.pydantic else context

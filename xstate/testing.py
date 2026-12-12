@@ -4,16 +4,16 @@ import json
 from collections import deque
 from collections.abc import Callable, Hashable, Iterable, Iterator
 from dataclasses import dataclass
-from typing import Any
+from typing import Generic
 
 from .machine import Machine
-from .model import Event, Snapshot, as_event
+from .model import C, E, InputT, OutputT, Snapshot
 
 
 @dataclass(frozen=True)
-class Path:
-    events: tuple[Event, ...]
-    snapshot: Snapshot
+class Path(Generic[C, E, OutputT]):
+    events: tuple[E, ...]
+    snapshot: Snapshot[C, E, OutputT]
 
 
 def _key(snapshot: Snapshot) -> str:
@@ -21,17 +21,17 @@ def _key(snapshot: Snapshot) -> str:
 
 
 def shortest_paths(
-    machine: Machine,
-    events: Iterable[str | Event],
+    machine: Machine[C, E, InputT, OutputT],
+    events: Iterable[E],
     *,
-    input: Any = None,
-    key: Callable[[Snapshot], Hashable] = _key,
+    input: InputT | None = None,
+    key: Callable[[Snapshot[C, E, OutputT]], Hashable] = _key,
     limit: int = 10000,
-) -> Iterator[Path]:
+) -> Iterator[Path[C, E, OutputT]]:
     """Yield the first trace to each distinct snapshot, in breadth-first order."""
-    cases = tuple(map(as_event, events))
+    cases = tuple(events)
     initial, _ = machine.initial(input)
-    pending = deque([Path((), initial)])
+    pending: deque[Path[C, E, OutputT]] = deque([Path((), initial)])
     seen = {key(initial)}
     if limit < 1:
         raise ValueError("limit must be positive")

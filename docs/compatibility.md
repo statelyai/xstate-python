@@ -18,7 +18,7 @@ The cases cover flat and parallel states, wildcard events, eventless transitions
 
 ## Python API decisions
 
-The [transitions typing guide](https://github.com/pytransitions/transitions#typing-support) describes the static analysis cost of adding methods to models at runtime. Python XState exposes fixed methods and typed keyword builders. Event payloads remain dictionaries. Type checkers cannot infer allowed targets or event fields from imported JSON.
+The [transitions typing guide](https://github.com/pytransitions/transitions#typing-support) describes the static analysis cost of adding methods to models at runtime. Python XState exposes fixed methods and typed keyword builders. Use dataclasses with `on(EventClass, handler)` for checked payloads or dictionaries for dynamic definitions. Type checkers cannot infer allowed targets or event fields from imported JSON.
 
 [python-statemachine](https://python-statemachine.readthedocs.io/en/latest/) supports declarative definitions and asynchronous callbacks. Its [time event discussion](https://github.com/fgmacedo/python-statemachine/issues/703) describes the problem of blocking the processing thread during a delay. XState separates transition calculation from timer scheduling. The same definition works with a simulated clock in a test and an asyncio loop in production.
 

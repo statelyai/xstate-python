@@ -93,7 +93,7 @@ Run a case with `python -m examples.corpus GROUP/CASE` from the repository root.
 | [`data-factory`](automat.py#L415) | [Change the meaning of value](https://github.com/glyph/automat/blob/dfcb74cad3622113fb6a89d75ce823ecf5ecbd88/src/automat/_test/test_type_based.py#L184-L221) | 6 |
 | [`reentrancy`](automat.py#L455) | [Queue work for the destination state](https://github.com/glyph/automat/blob/dfcb74cad3622113fb6a89d75ce823ecf5ecbd88/src/automat/_test/test_type_based.py#L267-L308) | 1 |
 | [`alternate`](automat.py#L477) | [Resume with an alternate initial state](https://github.com/glyph/automat/blob/dfcb74cad3622113fb6a89d75ce823ecf5ecbd88/src/automat/_test/test_type_based.py#L392-L436) | 1 |
-| [`independent`](automat.py#L503) | [Two machines on one instance](https://github.com/glyph/automat/blob/dfcb74cad3622113fb6a89d75ce823ecf5ecbd88/src/automat/_test/test_methodical.py#L119-L159) | 2 |
+| [`independent`](automat.py#L507) | [Two machines on one instance](https://github.com/glyph/automat/blob/dfcb74cad3622113fb6a89d75ce823ecf5ecbd88/src/automat/_test/test_methodical.py#L119-L159) | 2 |
 
 ## statesman
 
