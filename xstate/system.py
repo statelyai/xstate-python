@@ -169,11 +169,11 @@ class _Turn:
                     )
                 return
         elif effect.kind == "stop":
-            child = (*address, data["id"])
-            if child in self.actors:
+            child_address = (*address, data["id"])
+            if child_address in self.actors:
                 self.stop_child(address, data["id"])
                 return
-            if child in self.stopped:
+            if child_address in self.stopped:
                 return
         elif effect.kind == "cancel":
             self.timers.pop((address, data["id"]), None)
