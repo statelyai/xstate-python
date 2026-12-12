@@ -1,65 +1,120 @@
 # XState for Python
 
-XState for Python - work in progress!
+Define a statechart in Python or load an XState v6 JSON definition. Replay events in a test, run a local actor, or connect a workflow host.
 
-## How to use
+This rewrite targets `xstate@6.0.0-beta.12`. It changes the previous Python API. See [compatibility and limits](docs/compatibility.md) before migrating.
+
+## Install from source
+
+Use Python 3.11 or later. The core uses the standard library.
+
+```sh
+python -m pip install .
+```
+
+## Define a machine
+
+A handler receives the current context and the event. Return a transition to accept the event or `None` to let a parent handle it. Context updates replace the specified top-level fields.
 
 ```python
+from xstate import Actor, Machine, Scope, state, transition
 
-from xstate import Machine
 
-lights = Machine(
+def submit(scope: Scope) -> dict | None:
+    if scope.event["quantity"] < 1:
+        return None
+    return transition("accepted", context={"quantity": scope.event["quantity"]})
+
+
+order = Machine(
     {
-        "id": "lights",
-        "initial": "green",
+        "id": "order",
+        "version": "1",
+        "initial": "draft",
         "states": {
-            "green": {"on": {"TIMER": "yellow"},},
-            "yellow": {"on": {"TIMER": "red"}},
-            "red": {"on": {"TIMER": "green"}},
+            "draft": state(on={"submit": submit}),
+            "accepted": state(type="final", output=lambda s: s.context["quantity"]),
         },
     }
 )
 
-state = lights.initial_state # state.value is green
-
-state = lights.transition(state, "TIMER") # state.value is yellow
-state = lights.transition(state, "TIMER") # state.value is red
-state = lights.transition(state, "TIMER") # state.value is green again
+with Actor(order) as actor:
+    assert not actor.snapshot.can({"type": "submit", "quantity": 0})
+    actor.send({"type": "submit", "quantity": 3})
+    assert actor.snapshot.output == 3
 ```
 
-More advanced examples in [the "examples" folder](./examples)
+The context manager starts the actor and stops it on exit. Use `actor.subscribe(fn)` for snapshots and `actor.on("receipt", fn)` for emitted events. Each returns a subscription with `unsubscribe()`. Use `actor.select(lambda s: s.value).subscribe(fn)` to receive only changes to the state value. An invoked async generator can yield events to the parent until it completes or its state exits.
 
-## Developing
+## Import XState JSON
 
-You can set up your development environment in two different ways. 
+Pass the output of JavaScript's `machineToJSON` as a dictionary, string, or bytes. The JSON form uses XState's field names, including `onDone` and `onError`.
 
-### Using [Remote Containers](https://code.visualstudio.com/docs/remote/containers) (recommended if you use VS Code)
+```python
+from pathlib import Path
+from xstate import Machine
 
-Prerequisites 
-* VS Code IDE and [Remote Containers extension](https://marketplace.visualstudio.com/items?itemName=ms-vscode-remote.vscode-remote-extensionpack)
+order = Machine.from_json(Path("examples/order.json").read_bytes())
+pending, effects = order.initial()
+packing, effects = order.transition(pending, "pay")
+assert pending.matches("pending")
+assert packing.matches("packing")
+assert order.run(["pay", "ship"]).output == {"shipped": True}
+```
 
-Steps
+Pass implementations as `actions=`, `guards=`, `actors=`, or `delays=` dictionaries. Named actions and guards take `(scope, params)`. Invoked functions take one input. Replace JavaScript expressions with named sources before import. The loader rejects `@code` and `@expr` and reports the field path. Use `machine.to_json()` for data-only definitions.
 
-1. [Open the folder in a container](https://code.visualstudio.com/docs/remote/containers#_quick-start-open-an-existing-folder-in-a-container). This will setup your environment with python (including python and pylance extensions), dependencies and download scxml tests.
-1. Run `poetry run pytest --cov` to run the tests! 👩‍🔬 (or run the `Run tests` task via VS Code or using VS Code Test explorer where you can debug as well)
+## Run effects
 
-### Or installing the environment on your local drive
+Keep transition functions deterministic. Treat the configuration, event, and snapshot data as read-only. The pure methods return effects for inspection. An actor executes them after the transition settles.
 
-Prerequisites 
-* [`poetry`](https://python-poetry.org/) for package and dependency management
+```python
+from xstate import Actor, Machine, SimulatedClock, emit, state, transition
 
-Steps
-1. Run `poetry install` to create a virtual environment
-1. Make sure test files are present and up to date by running `git submodule update --init`
-1. Run `poetry run pytest --cov` to run the tests! 👩‍🔬 (or run the `Run tests` task via VS Code or using VS Code Test explorer where you can debug as well)
+reminder = Machine(
+    {
+        "initial": "waiting",
+        "states": {
+            "waiting": state(after={1000: transition("sent", effects=[emit("remind")])}),
+            "sent": state(type="final"),
+        },
+    }
+)
 
-## SCXML
+clock = SimulatedClock()
+received = []
+with Actor(reminder, clock=clock) as actor:
+    actor.on("remind", received.append)
+    clock.advance(1000)
+    assert received == [{"type": "remind"}]
+```
 
-SCXML tests are ran from [the SCION Test Framework](./node_modules/@scion-scxml/test-framework/README.md) module.
+Use `raise_event` for internal events in the same step. Use `send` for mailbox delivery and `schedule` with `cancel` for named timers. Delays use milliseconds. An invocation stops when its state exits. A child created with `spawn` runs until completion, explicit `stop`, or parent shutdown.
 
-## Related Projects
+Start async invocations inside a running asyncio loop. Await `actor.result(timeout=5)` for final output or `actor.wait_for(predicate, timeout=5)` for a snapshot. These wait timeouts use seconds. See [the async download example](examples/download.py) and [callback cleanup tests](tests/test_actor.py).
 
-- [finite-state-machine](https://github.com/alysivji/finite-state-machine)
-- [Sismic for Python](https://github.com/AlexandreDecan/sismic)
-- [Miros](https://github.com/aleph2c/miros)
-- [Automat](https://github.com/glyph/automat)
+## Save and resume
+
+Use `machine.restore(snapshot.to_dict())` to resume pure calculations. For running actors, include children and timers.
+
+```python
+import json
+from xstate import Actor, Machine
+
+review = Machine({"id": "review", "version": "1", "on": {"edit": {"context": {"dirty": True}}}})
+with Actor(review) as actor:
+    actor.send("edit")
+    saved = json.dumps(actor.get_persisted_snapshot())
+
+with Actor.restore(review, json.loads(saved)) as resumed:
+    assert resumed.snapshot.context["dirty"]
+```
+
+Use JSON-compatible values and assign a machine ID and version. Change the version when checkpoints require migration. Pending function calls restart on restore. Use idempotent handlers or [a durable host](docs/durable.md) for external work.
+
+## Test behavior
+
+- [Explore shortest paths](examples/order.py) with explicit event examples. The search raises if it exceeds its snapshot limit.
+- [Branch a system](tests/test_system.py) with `System.initial(machine)`. Call `system.send(event)` or `system.advance(milliseconds)` to return a new system and its external effects.
+- [Run the beta comparison](CONTRIBUTING.md) to compare Python snapshots with JavaScript.
+- [Run Ray, Pykka, or Temporal](docs/durable.md) with the corresponding optional dependency.

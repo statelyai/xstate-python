@@ -1,0 +1,109 @@
+import asyncio
+import os
+
+import pytest
+
+pytest.importorskip("temporalio")
+from temporalio import activity, workflow
+from temporalio.testing import WorkflowEnvironment
+from temporalio.worker import Replayer, Worker
+
+from xstate import Machine
+from xstate.adapters.temporal import TemporalHost
+from xstate.durable import Durable
+
+calls = []
+
+
+@activity.defn
+async def lookup(value: int) -> int:
+    calls.append(value)
+    return value * 2
+
+
+@workflow.defn
+class Review:
+    def __init__(self):
+        self.host = TemporalHost()
+
+    @workflow.signal
+    def approve(self) -> None:
+        self.host.signal({"type": "APPROVE"})
+
+    @workflow.run
+    async def run(self) -> str:
+        machine = Machine(
+            {
+                "id": "review",
+                "initial": "pending",
+                "states": {
+                    "pending": {"on": {"APPROVE": {"target": "loading"}}},
+                    "loading": {
+                        "invoke": {"src": "lookup", "input": 42, "onDone": {"target": "waiting"}}
+                    },
+                    "waiting": {"after": {"5000": {"target": "done"}}},
+                    "done": {"type": "final"},
+                },
+            }
+        )
+        execution = Durable(machine, self.host)
+        await execution.run()
+        return execution.snapshot.value
+
+
+async def run():
+    async with (
+        await WorkflowEnvironment.start_time_skipping() as env,
+        Worker(env.client, task_queue="test", workflows=[Review], activities=[lookup]),
+    ):
+        handle = await env.client.start_workflow(Review.run, id="test", task_queue="test")
+        await handle.signal(Review.approve)
+        assert await handle.result() == "done"
+        await Replayer(workflows=[Review]).replay_workflow(await handle.fetch_history())
+        assert calls == [42]
+
+
+@pytest.mark.skipif(
+    not os.environ.get("XSTATE_TEST_TEMPORAL"),
+    reason="set XSTATE_TEST_TEMPORAL=1 to launch the Temporal test server",
+)
+def test_temporal_history_replay():
+    calls.clear()
+    asyncio.run(run())
+
+
+def test_targetless_timeout_allows_activity_to_finish(monkeypatch):
+    from xstate import Effect
+    from xstate.durable import Operation
+
+    async def run():
+        release = asyncio.Event()
+
+        async def activity(*args, **kwargs):
+            await release.wait()
+            return 42
+
+        monkeypatch.setattr(workflow, "execute_activity", activity)
+        host = TemporalHost()
+        await host.execute(
+            Operation(
+                "1",
+                "root",
+                Effect(
+                    "spawn",
+                    {
+                        "src": "lookup",
+                        "id": "child",
+                        "sessionId": "s",
+                        "timeout": 1,
+                    },
+                ),
+            )
+        )
+        assert (await asyncio.wait_for(host.wait_for_event("a"), 1))[
+            "type"
+        ] == "xstate.timeout.actor"
+        release.set()
+        assert (await asyncio.wait_for(host.wait_for_event("b"), 1))["output"] == 42
+
+    asyncio.run(run())

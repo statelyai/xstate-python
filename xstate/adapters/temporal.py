@@ -1,0 +1,83 @@
+"""Use inside a Temporal workflow. The workflow owns the signal handler."""
+
+import asyncio
+from dataclasses import asdict
+from datetime import timedelta
+
+from temporalio import workflow
+from temporalio.exceptions import ActivityError
+
+from ..durable import DurableHost, Operation
+
+
+class TemporalHost(DurableHost):
+    """Map named actions and invoked logic to registered Temporal activities."""
+
+    def __init__(self, *, timeout: timedelta = timedelta(minutes=5)):
+        self.timeout = timeout
+        self._mailbox: asyncio.Queue[dict] = asyncio.Queue()
+        self._timers: dict[str, asyncio.TimerHandle] = {}
+        self._activities: dict[str, asyncio.Task] = {}
+
+    def now_ms(self) -> int:
+        return workflow.time_ns() // 1_000_000
+
+    def signal(self, event: dict) -> None:
+        self._mailbox.put_nowait(event)
+
+    async def wait_for_event(self, id: str) -> dict:
+        return await self._mailbox.get()
+
+    async def execute(self, operation: Operation) -> None:
+        kind = operation.effect.kind
+        data = operation.effect.data
+        if kind == "action" and isinstance(data["type"], str):
+            await workflow.execute_activity(
+                data["type"],
+                {"scope": asdict(data["scope"]), "params": data.get("params")},
+                activity_id=operation.id,
+                start_to_close_timeout=self.timeout,
+            )
+        elif kind in {"schedule", "cancel"}:
+            previous = self._timers.pop(data["id"], None)
+            if previous:
+                previous.cancel()
+            if kind == "schedule":
+                self._timers[data["id"]] = asyncio.get_running_loop().call_later(
+                    data["delay"] / 1000, self.signal, data["event"]
+                )
+        elif kind == "spawn" and isinstance(data["src"], str):
+            self._activities[data["id"]] = asyncio.create_task(self._invoke(operation))
+        elif kind == "stop":
+            task = self._activities.pop(data["id"], None)
+            if task:
+                task.cancel()
+        elif kind == "log":
+            workflow.logger.info(" ".join(map(str, data["args"])))
+        else:
+            raise NotImplementedError(f"TemporalHost needs a custom handler for {kind}")
+
+    async def _invoke(self, operation: Operation) -> None:
+        data = operation.effect.data
+        reply = {"actorId": data["id"], "sessionId": data["sessionId"]}
+        timer = None
+        if data.get("timeout") is not None:
+            timer = asyncio.get_running_loop().call_later(
+                data["timeout"] / 1000, self.signal, {**reply, "type": "xstate.timeout.actor"}
+            )
+        try:
+            output = await workflow.execute_activity(
+                data["src"],
+                data.get("input"),
+                activity_id=operation.id,
+                start_to_close_timeout=self.timeout,
+            )
+        except ActivityError as error:
+            self.signal({**reply, "type": "xstate.error.actor", "error": str(error)})
+        else:
+            self.signal({**reply, "type": "xstate.done.actor", "output": output})
+        finally:
+            if timer:
+                timer.cancel()
+            if self._activities.get(data["id"]) is asyncio.current_task():
+                del self._activities[data["id"]]
