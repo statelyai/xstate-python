@@ -1,5 +1,6 @@
 import asyncio
 import json
+import threading
 
 import pytest
 
@@ -388,6 +389,125 @@ def test_action_error_recovers_only_its_parallel_region():
     with Actor(machine) as actor:
         actor.send("go")
         assert actor.snapshot.value == {"left": "ok", "right": "failed"}
+
+
+def test_action_error_uses_departed_source_and_reconciles_lifecycle_effects():
+    child = Machine({})
+    machine = Machine(
+        {
+            "type": "parallel",
+            "states": {
+                "left": {
+                    "initial": "old",
+                    "states": {
+                        "old": {
+                            "invoke": {"id": "old-job", "src": child},
+                            "after": {100: {}},
+                            "on": {"go": {"target": "new"}},
+                        },
+                        "new": {
+                            "invoke": {"id": "left-job", "src": child},
+                            "after": {10: {}},
+                        },
+                    },
+                },
+                "right": {
+                    "initial": "old",
+                    "states": {
+                        "old": {
+                            "on": {"go": {"target": "new", "actions": [lambda: 1 / 0]}},
+                            "onError": {"target": "failed"},
+                        },
+                        "new": {
+                            "invoke": {"id": "right-job", "src": child},
+                            "after": {10: {}},
+                        },
+                        "failed": {},
+                    },
+                },
+            },
+        }
+    )
+    with Actor(machine, clock=SimulatedClock()) as actor:
+        assert "old-job" in actor.children
+        actor.send("go")
+        assert actor.snapshot.value == {"left": "new", "right": "failed"}
+        assert set(actor.children) == {"left-job"}
+        timers = actor.get_persisted_snapshot()["timers"]
+        assert [timer["id"] for timer in timers] == ["after:left.new:10"]
+
+
+def test_stream_self_exit_finishes_generator_cleanup():
+    async def run():
+        closed = asyncio.Event()
+
+        async def stream(_):
+            try:
+                yield {"type": "leave"}
+                await asyncio.Future()
+            finally:
+                closed.set()
+
+        machine = Machine(
+            {
+                "initial": "active",
+                "states": {
+                    "active": {
+                        "invoke": {"id": "feed", "src": stream},
+                        "on": {"leave": {"target": "idle"}},
+                    },
+                    "idle": {},
+                },
+            }
+        )
+        actor = Actor(machine).start()
+        await asyncio.wait_for(closed.wait(), 1)
+        assert actor.snapshot.value == "idle"
+
+    asyncio.run(run())
+
+
+def test_callback_stopped_during_start_runs_returned_cleanup():
+    from xstate import callback
+
+    cleaned = []
+
+    @callback
+    def worker(scope):
+        actor.stop()
+        return lambda: cleaned.append(True)
+
+    machine = Machine({"invoke": {"id": "job", "src": worker}})
+    actor = Actor(machine)
+    actor.start()
+    assert actor.snapshot.status == "stopped"
+    assert cleaned == [True]
+
+
+def test_callback_thread_send_back_drains_on_actor_loop():
+    from xstate import callback
+
+    threads = []
+
+    @callback
+    def worker(scope):
+        thread = threading.Thread(target=lambda: scope.send_back({"type": "ready"}))
+        thread.start()
+        threads.append(thread)
+
+    machine = Machine(
+        {
+            "invoke": {"id": "job", "src": worker},
+            "on": {"ready": {"context": {"ready": True}}},
+        }
+    )
+
+    async def run():
+        with Actor(machine) as actor:
+            await actor.wait_for(lambda snapshot: snapshot.context.get("ready"), timeout=1)
+        threads[0].join()
+
+    asyncio.run(run())
 
 
 def test_stream_and_selector():

@@ -4,13 +4,14 @@ import json
 import pytest
 
 from xstate import Effect, Machine
-from xstate.durable import Durable, DurableHost
+from xstate.durable import Durable, DurableHost, OperationReceipt
 
 
 class Host(DurableHost):
     def __init__(self):
         self.events = {}
         self.operations = []
+        self.receipts = {}
         self.now = 100
 
     def now_ms(self):
@@ -18,6 +19,7 @@ class Host(DurableHost):
 
     async def execute(self, operation):
         self.operations.append(operation)
+        return self.receipts.setdefault(operation.id, OperationReceipt(operation))
 
     async def wait_for_event(self, id):
         return self.events[id]
@@ -86,6 +88,7 @@ def test_retry_preserves_prior_checkpoint_and_wait_identity():
                 self.operations.append(operation.id)
                 raise OSError("retry")
             self.operations.append(operation.id)
+            return self.receipts.setdefault(operation.id, OperationReceipt(operation))
 
     async def run():
         host = Journal()
@@ -138,6 +141,41 @@ def test_restore_observes_deadline_and_drops_stale_timer():
     asyncio.run(run())
 
 
+def test_retry_keeps_deadline_from_the_accepted_schedule():
+    machine = Machine(
+        {
+            "entry": {
+                "actions": [
+                    {"type": "@xstate.raise", "event": {"type": "expire"}, "delay": 50},
+                    "work",
+                ]
+            }
+        }
+    )
+
+    class Retry(Host):
+        failed = False
+
+        async def execute(self, operation):
+            if operation.effect.kind == "action" and not self.failed:
+                self.failed = True
+                self.now += 20
+                raise OSError("retry")
+            return await super().execute(operation)
+
+    async def run():
+        host = Retry()
+        execution = Durable(machine, host)
+        with pytest.raises(OSError, match="retry"):
+            await execution.start()
+        await execution.start()
+        timer = next(iter(execution.checkpoint()["timers"].values()))
+        assert timer["due"] == 150
+        assert timer["event"] == {"type": "expire"}
+
+    asyncio.run(run())
+
+
 def test_reject_concurrent_operations():
     class Waiting(Host):
         async def execute(self, operation):
@@ -145,6 +183,7 @@ def test_reject_concurrent_operations():
                 await execution.send("GO")
             with pytest.raises(RuntimeError, match="checkpoint"):
                 execution.checkpoint()
+            return OperationReceipt(operation)
 
     execution = Durable(Machine({"entry": {"actions": ["work"]}}), Waiting())
     asyncio.run(execution.start())

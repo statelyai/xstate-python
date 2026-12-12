@@ -8,9 +8,9 @@ from temporalio import activity, workflow
 from temporalio.testing import WorkflowEnvironment
 from temporalio.worker import Replayer, Worker
 
-from xstate import Machine
+from xstate import Effect, Machine
 from xstate.adapters.temporal import TemporalHost, action_activity
-from xstate.durable import Durable
+from xstate.durable import Durable, Operation
 
 calls = []
 
@@ -83,9 +83,6 @@ def test_temporal_history_replay():
 
 
 def test_targetless_timeout_allows_activity_to_finish(monkeypatch):
-    from xstate import Effect
-    from xstate.durable import Operation
-
     async def run():
         release = asyncio.Event()
 
@@ -117,3 +114,31 @@ def test_targetless_timeout_allows_activity_to_finish(monkeypatch):
         assert (await asyncio.wait_for(host.wait_for_event("b"), 1))["output"] == 42
 
     asyncio.run(run())
+
+
+def test_successful_operation_receipt_is_reused_and_failure_retries(monkeypatch):
+    attempts = 0
+
+    async def execute_activity(*args, **kwargs):
+        nonlocal attempts
+        attempts += 1
+        if attempts == 1:
+            raise RuntimeError("retry")
+
+    monkeypatch.setattr(workflow, "execute_activity", execute_activity)
+    operation = Operation(
+        "1:0",
+        "root",
+        Effect("action", {"type": "record", "args": [], "kwargs": {}}),
+    )
+
+    async def run():
+        host = TemporalHost()
+        with pytest.raises(RuntimeError, match="retry"):
+            await host.execute(operation)
+        receipt = await host.execute(operation)
+        assert await host.execute(operation) is receipt
+        assert receipt.operation is operation
+
+    asyncio.run(run())
+    assert attempts == 2

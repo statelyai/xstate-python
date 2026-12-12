@@ -61,3 +61,106 @@ def test_parent_and_child_messages_are_drained():
     result, effects = initial.send("start")
     assert result.snapshot().context == {"ok": True}
     assert not effects and not initial.snapshot().context
+
+
+def test_completed_child_is_removed_before_parent_reuses_its_id():
+    child = Machine({"type": "final", "output": 1})
+    root = Machine(
+        {
+            "initial": "running",
+            "states": {
+                "running": {"invoke": {"id": "job", "src": child, "onDone": {"target": "ready"}}},
+                "ready": {"on": {"restart": {"target": "running"}}},
+            },
+        }
+    )
+    initial, effects = System.initial(root)
+    assert initial.snapshot().value == "ready"
+    assert ("job",) not in initial._actors
+    assert not effects
+    restarted, effects = initial.send("restart")
+    assert restarted.snapshot().value == "ready"
+    assert ("job",) not in restarted._actors
+    assert not effects
+
+
+def test_final_synced_child_sends_completion_without_stale_snapshot():
+    child = Machine({"type": "final"})
+    root = Machine(
+        {
+            "initial": "running",
+            "states": {
+                "running": {
+                    "invoke": {
+                        "id": "job",
+                        "src": child,
+                        "syncSnapshot": True,
+                        "onSnapshot": {"target": "stale"},
+                        "onDone": {"target": "done"},
+                    }
+                },
+                "stale": {},
+                "done": {"type": "final"},
+            },
+        }
+    )
+    result, _ = System.initial(root)
+    assert result.snapshot().value == "done"
+
+
+def test_invoke_timeout_is_generation_bound_and_canceled_on_completion():
+    waiting = Machine({})
+    root = Machine(
+        {
+            "initial": "running",
+            "states": {
+                "running": {
+                    "invoke": {
+                        "id": "job",
+                        "src": waiting,
+                        "timeout": 10,
+                        "onTimeout": {"target": "timed-out"},
+                    }
+                },
+                "timed-out": {},
+            },
+        }
+    )
+    initial, _ = System.initial(root)
+    before, _ = initial.advance(9)
+    assert before.snapshot().value == "running"
+    timed_out, _ = before.advance(1)
+    assert timed_out.snapshot().value == "timed-out"
+    assert ("job",) not in timed_out._actors
+    assert not timed_out._timers
+
+    completing = Machine(
+        {
+            "initial": "active",
+            "states": {
+                "active": {"after": {5: {"target": "done"}}},
+                "done": {"type": "final"},
+            },
+        }
+    )
+    finishes = Machine(
+        {
+            "initial": "running",
+            "states": {
+                "running": {
+                    "invoke": {
+                        "id": "job",
+                        "src": completing,
+                        "timeout": 10,
+                        "onDone": {"target": "done"},
+                        "onTimeout": {"target": "timed-out"},
+                    }
+                },
+                "done": {"type": "final"},
+                "timed-out": {},
+            },
+        }
+    )
+    finished, _ = System.initial(finishes)[0].advance(10)
+    assert finished.snapshot().value == "done"
+    assert not finished._timers

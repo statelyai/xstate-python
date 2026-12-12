@@ -3,7 +3,7 @@ import asyncio
 import pytest
 
 from xstate import Actor, Machine, state, transition
-from xstate.durable import Durable, DurableHost
+from xstate.durable import Durable, DurableHost, OperationReceipt
 
 
 def test_purchase_and_lifecycle_order():
@@ -114,6 +114,7 @@ def test_identical_json_calls_in_actor_and_durable(params, expected):
     class Host(DurableHost):
         async def execute(self, op):
             await op.execute_action(machine)
+            return OperationReceipt(op)
 
     async def run():
         durable = Durable(machine, Host())
@@ -146,6 +147,43 @@ def test_json_aliases_forward_arguments_without_mutating_the_definition():
         actor.send("yes")
         actor.send("no")
     assert calls == ["yes"]
+
+
+def test_json_aliases_resolve_in_choice_actions_and_route_guards():
+    calls = []
+    choice = Machine.from_json(
+        {
+            "actions": {"alias": {"type": "record"}},
+            "initial": "choose",
+            "states": {
+                "choose": {
+                    "type": "choice",
+                    "choice": [{"target": "done", "actions": [{"type": "alias"}]}],
+                },
+                "done": {"type": "final"},
+            },
+        },
+        actions={"record": lambda: calls.append("choice")},
+    )
+    with Actor(choice):
+        pass
+    assert calls == ["choice"]
+
+    routed = Machine.from_json(
+        {
+            "guards": {"allowed": {"when": {"type": "enabled"}}},
+            "initial": "idle",
+            "states": {
+                "idle": {},
+                "ready": {
+                    "id": "ready",
+                    "route": {"guard": {"type": "allowed"}},
+                },
+            },
+        },
+        guards={"enabled": lambda: True},
+    )
+    assert routed.run([{"type": "xstate.route", "to": "#ready"}]).value == "ready"
 
 
 @pytest.mark.parametrize(

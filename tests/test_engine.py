@@ -396,3 +396,103 @@ def test_failed_entry_discards_transition_and_queued_effects():
     assert snapshot.value == "failed"
     assert snapshot.context == {}
     assert not effects
+
+
+def test_returned_builtin_action_keeps_enqueued_effects():
+    def update(scope, enq):
+        enq.raise_event("finish")
+        return {"type": "@xstate.assign", "context": {"assigned": True}}
+
+    machine = Machine(
+        {
+            "initial": "active",
+            "states": {
+                "active": {"on": {"go": update, "finish": {"target": "done"}}},
+                "done": {"type": "final"},
+            },
+        }
+    )
+    result = machine.run(["go"])
+    assert result.status == "done"
+    assert result.context == {"assigned": True}
+
+
+def test_history_default_must_stay_inside_its_parent():
+    with pytest.raises(ValueError, match="History target must stay inside"):
+        Machine(
+            {
+                "initial": "flow",
+                "states": {
+                    "flow": {
+                        "initial": "active",
+                        "states": {
+                            "active": {},
+                            "memory": {
+                                "type": "history",
+                                "history": "deep",
+                                "target": "#outside",
+                            },
+                        },
+                    },
+                    "outside": {"id": "outside"},
+                },
+            }
+        )
+
+
+def test_atomic_reentry_inside_parallel_keeps_sibling_region():
+    machine = Machine(
+        {
+            "type": "parallel",
+            "states": {
+                "left": {
+                    "initial": "idle",
+                    "states": {"idle": {"on": {"restart": {"target": "idle", "reenter": True}}}},
+                },
+                "right": {
+                    "initial": "idle",
+                    "states": {
+                        "idle": {"on": {"advance": {"target": "ready"}}},
+                        "ready": {},
+                    },
+                },
+            },
+        }
+    )
+    assert machine.run(["advance", "restart"]).value == {
+        "left": "idle",
+        "right": "ready",
+    }
+
+
+def test_stale_done_event_cannot_finish_replacement_activation():
+    def replace(scope, enq):
+        enq.raise_event("replace")
+
+    machine = Machine(
+        {
+            "initial": "idle",
+            "states": {
+                "idle": {"on": {"go": {"target": "phase.complete"}}},
+                "phase": {
+                    "id": "phase",
+                    "initial": "waiting",
+                    "on": {
+                        "replace": {
+                            "target": "#phase.waiting",
+                            "reenter": True,
+                        }
+                    },
+                    "onDone": {"target": "success"},
+                    "states": {
+                        "waiting": {},
+                        "complete": {"type": "final", "entry": replace},
+                    },
+                },
+                "success": {"type": "final"},
+            },
+        }
+    )
+    result = machine.run(["go"])
+    assert result.value == {"phase": "waiting"}
+    assert result.status == "active"
