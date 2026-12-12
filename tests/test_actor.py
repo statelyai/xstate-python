@@ -318,7 +318,7 @@ def test_state_recovers_execution_error(failure):
             "states": {
                 "active": {
                     "on": {
-                        "go": (lambda args, enq: fail())
+                        "go": (lambda scope, enq: fail())
                         if failure == "transition"
                         else {"actions": [fail]}
                     },

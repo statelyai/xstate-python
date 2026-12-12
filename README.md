@@ -30,9 +30,9 @@ def charge(*, amount: int) -> None:
     charges.append(amount)
 
 
-def purchase(args: Scope, enq: Enqueue) -> dict | None:
-    price = args.event["price"]
-    if not can_afford(args.context["balance"], price):
+def purchase(scope: Scope, enq: Enqueue) -> dict | None:
+    price = scope.event["price"]
+    if not can_afford(scope.context["balance"], price):
         return None
     enq(charge, amount=price)
     return transition("purchased")

@@ -12,9 +12,9 @@ def test_purchase_and_lifecycle_order():
     def charge(account, *, amount):
         calls.append((account, amount))
 
-    def purchase(args, enq):
-        price = args.event["price"]
-        if args.context["balance"] < price:
+    def purchase(scope, enq):
+        price = scope.event["price"]
+        if scope.context["balance"] < price:
             return None
         enq(charge, "card", amount=price)
         return transition("purchased")
@@ -24,7 +24,7 @@ def test_purchase_and_lifecycle_order():
             "context": {"balance": 10},
             "initial": "cart",
             "states": {
-                "cart": state(exit=lambda args, enq: enq("record", "exit"), on={"buy": purchase}),
+                "cart": state(exit=lambda scope, enq: enq("record", "exit"), on={"buy": purchase}),
                 "purchased": state(entry=lambda scope, enqueue: enqueue("record", "entry")),
             },
         },
@@ -42,11 +42,11 @@ def test_purchase_and_lifecycle_order():
 
 
 def test_enqueue_only_consumes_and_refused_branches_discard_effects():
-    def first(args, enq):
+    def first(scope, enq):
         enq("unexpected")
         return {"guard": lambda: False}
 
-    def second(args, enq):
+    def second(scope, enq):
         enq.emit("ack")
         enq.raise_event("advance")
 
@@ -71,7 +71,7 @@ def test_no_signature_fallback_or_injected_parameters():
         machine.run(["go"])
     with pytest.raises(ValueError, match="rejection"):
 
-        def reject(args, enq):
+        def reject(scope, enq):
             enq("work")
             return {"reject": [{"type": "bad"}]}
 

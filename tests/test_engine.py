@@ -44,8 +44,8 @@ def test_input_lifetime_and_reentry_effect_order():
             "states": {
                 "open": {
                     "tags": ["ready"],
-                    "entry": lambda args, enq: enq("started", args.input),
-                    "exit": lambda args, enq: enq("ended", args.input),
+                    "entry": lambda scope, enq: enq("started", scope.input),
+                    "exit": lambda scope, enq: enq("ended", scope.input),
                     "on": {
                         "change": {"target": "open", "input": 2},
                         "restart": {"target": "open", "input": 3, "reenter": True},
@@ -250,7 +250,7 @@ def test_decline_and_reject_and_wildcard():
                 "idle": {
                     "on": {
                         "quit": None,
-                        "save": lambda args, enq: None,
+                        "save": lambda scope, enq: None,
                         "edit.*": {"context": {"edit": 1}},
                         "cancel": {"reject": [{"type": "blocked"}]},
                     }
@@ -342,7 +342,7 @@ def test_invalid_postcondition_and_invariant():
 
 
 def test_error_recovers_in_failing_region_only():
-    def fail(args, enq):
+    def fail(scope, enq):
         raise LookupError("order")
 
     def region():
@@ -370,7 +370,7 @@ def test_error_recovers_in_failing_region_only():
 
 
 def test_failed_entry_discards_transition_and_queued_effects():
-    def fail(args, enq):
+    def fail(scope, enq):
         raise RuntimeError("offline")
 
     machine = Machine(

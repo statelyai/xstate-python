@@ -46,7 +46,7 @@ class Review:
                 "states": {
                     "pending": {"on": {"APPROVE": {"target": "loading"}}},
                     "loading": {
-                        "entry": lambda args, enq: enq("record", "starting", amount=42),
+                        "entry": lambda scope, enq: enq("record", "starting", amount=42),
                         "invoke": {"src": "lookup", "input": 42, "onDone": {"target": "waiting"}},
                     },
                     "waiting": {"after": {"5000": {"target": "done"}}},
