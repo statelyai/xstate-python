@@ -145,3 +145,7 @@ Use JSON-compatible values and assign a machine ID and version. Change the versi
 - [Branch a system](tests/test_system.py) with `System.initial(machine)`. Call `system.send(event)` or `system.advance(milliseconds)` to return a new system and its external effects.
 - [Run the beta comparison](CONTRIBUTING.md) to compare Python snapshots with JavaScript.
 - [Run Ray, Pykka, or Temporal](docs/durable.md) with the corresponding optional dependency.
+
+## Compare Python libraries
+
+[Compare eight libraries](examples/corpus/README.md) or [browse 165 runnable scenarios](examples/corpus/INDEX.md). Run `python -m examples.corpus wild/twisted` from the repository root to trace a reconnect during shutdown.
