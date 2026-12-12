@@ -25,11 +25,17 @@ class Engine(Chart):
         self.limit = machine.config.get("options", {}).get("maxIterations", 10000)
 
     def initial(self, input):
+        return self._initial(input)
+
+    def initial_live(self, input):
+        return self._initial(input, owned=True)
+
+    def _initial(self, input, *, owned=False):
         event = {"type": "xstate.init", "input": input}
         context = resolve(self.machine.config.get("context", {}), Scope({}, event, input))
         turn = _Turn(self, Snapshot({}, deepcopy(context)), event, initial=True)
         turn.enter({(): None})
-        return turn.settle()
+        return turn.settle(owned=owned)
 
     def transition(self, snapshot, event):
         return self._run(_Turn(self, snapshot, event), snapshot, event)
@@ -41,35 +47,38 @@ class Engine(Chart):
             self.machine._validate("event", event)
         turn = _Turn(self, snapshot, event)
         try:
-            step = self._run(turn, snapshot, event)
+            step = self._run(turn, snapshot, event, owned=True)
         except Exception as error:
             if turn.source is None:
                 raise
-            return self.recover(snapshot, error, turn.source)
+            return self.recover(snapshot, error, turn.source, owned=True)
         return self.machine._checked(step)
 
-    def recover(self, snapshot, error, source=None):
+    def recover(self, snapshot, error, source=None, *, owned=False):
         """Discard failed work and select an error handler on the original configuration."""
         path = self.ids.get(source, ())
         event = {"type": "xstate.error.execution", "error": error, "stateId": source}
         turn = _Turn(self, snapshot, event)
         for parent in ancestors(path):
-            if parent not in turn.active or "onError" not in self.nodes[parent]:
+            if "onError" not in self.nodes[parent]:
                 continue
             move = turn.match(parent, False, recovery=True)
             if move:
                 turn.take([move])
-                return self.machine._checked(turn.settle())
+                recovered = turn.settle(owned=owned)
+                if owned:
+                    return recovered
+                return self.machine._checked(recovered)
         raise error
 
-    def _run(self, turn, snapshot, event):
+    def _run(self, turn, snapshot, event, *, owned=False):
         moves = turn.select()
         if not moves and not turn.rejections:
             if event["type"] == "xstate.error.actor":
                 return replace(snapshot, status="error", error=event.get("error")), []
             return snapshot, []
         if turn.rejections:
-            turn.effects.pending.append(
+            turn.effects.append(
                 Effect(
                     "emit",
                     {
@@ -83,7 +92,7 @@ class Engine(Chart):
             )
         if moves:
             turn.take(moves)
-        return turn.settle()
+        return turn.settle(owned=owned)
 
     def check(self, snapshot, event):
         if snapshot.status != "active":
@@ -121,6 +130,7 @@ class _Turn:
         self.history = snapshot.history.copy()
         self.effects = Effects(chart.machine)
         self.rejections: list[dict] = []
+        self.generations: dict[str, int] = {}
         self.done = False
         self.output = None
 
@@ -140,7 +150,7 @@ class _Turn:
     def scope(self, path):
         return Scope(self.context, self.event, self.inputs.get(self.chart.names[path]))
 
-    def settle(self):
+    def settle(self, *, owned=False):
         cursor = 0
         steps = 0
         while not self.done:
@@ -162,7 +172,7 @@ class _Turn:
         for name, predicate in self.chart.machine.config.get("invariants", {}).items():
             if not predicate(snapshot):
                 raise ValueError(f"Invariant {name!r} failed")
-        return snapshot, self.effects.settle()
+        return snapshot, self.effects.settle(owned=owned)
 
     def guard(self, guard):
         if callable(guard):
@@ -195,7 +205,8 @@ class _Turn:
                 yield state.get("onError")
         if self.chart.names[path] == event.get("stateId"):
             if kind == "xstate.done.state":
-                yield state.get("onDone")
+                if event.get("generation") == self.generations.get(self.chart.names[path], 0):
+                    yield state.get("onDone")
             if kind == "xstate.timeout.state":
                 yield state.get("onTimeout")
             if kind == "xstate.after":
@@ -309,7 +320,7 @@ class _Turn:
             return _Move(source, result, [], set())
         targets = self.chart.targets(source, result["target"])
         reenter = result.get("reenter", False)
-        if not reenter and all(under(t, source) for t in targets):
+        if all(under(t, source) for t in targets):
             domain = source
         else:
             domain = next(
@@ -322,8 +333,8 @@ class _Turn:
                 (),
             )
         exits = {p for p in self.active if p != domain and under(p, domain)}
-        if reenter and (not source or () in targets):
-            exits.add(())
+        if reenter and domain == source:
+            exits.add(source)
         return _Move(source, result, targets, exits)
 
     def take(self, moves):
@@ -351,6 +362,7 @@ class _Turn:
             self.leave(p)
             self.active.remove(p)
             name = self.chart.names[p]
+            self.generations[name] = self.generations.get(name, 0) + 1
             self.inputs.pop(name, None)
             for parent in ancestors(p):
                 self.outputs.pop(self.chart.names[parent], None)
@@ -450,7 +462,12 @@ class _Turn:
                 )
                 return
             self.effects.raised.append(
-                {"type": "xstate.done.state", "stateId": chart.names[parent], "output": output}
+                {
+                    "type": "xstate.done.state",
+                    "stateId": chart.names[parent],
+                    "generation": self.generations.get(chart.names[parent], 0),
+                    "output": output,
+                }
             )
             if chart.kind[parent[:-1]] != "parallel":
                 return

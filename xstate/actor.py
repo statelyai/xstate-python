@@ -211,6 +211,8 @@ class Actor:
         self._on_rejected_event = on_rejected_event
         self._phase = "new"
         self._processing = False
+        self._drain_scheduled = False
+        self._loop: asyncio.AbstractEventLoop | None = None
         self._mailbox: deque[tuple[dict, _Child | None]] = deque()
         self._observers: list[_Observer] = []
         self._listeners: dict[str, list[Callable]] = {}
@@ -218,7 +220,10 @@ class Actor:
         self._timers: dict[str, _Timer] = {}
         self._checkpoint = _checkpoint
         if _checkpoint is None:
-            self._snapshot, self._effects = machine.initial(input)
+            if machine._validate:
+                machine._validate("input", input)
+            self._snapshot, self._effects = machine._engine.initial_live(input)
+            machine._checked((self._snapshot, []))
         else:
             self._snapshot = machine.restore(_checkpoint["snapshot"])
             self._effects = []
@@ -252,6 +257,10 @@ class Actor:
             if self._phase == "closed":
                 raise RuntimeError("Cannot restart a stopped actor")
             if self._phase == "new":
+                try:
+                    self._loop = asyncio.get_running_loop()
+                except RuntimeError:
+                    self._loop = None
                 if self._registry_key is not None:
                     if self._registry_key in self._registry:
                         raise ValueError(f"Duplicate registry key: {self._registry_key}")
@@ -332,7 +341,22 @@ class Actor:
             if self._phase != "closed":
                 self._mailbox.append((event, source))
                 if self._phase == "running" and not self._processing:
-                    self._drain()
+                    try:
+                        current = asyncio.get_running_loop()
+                    except RuntimeError:
+                        current = None
+                    if self._loop is not None and current is not self._loop:
+                        if not self._drain_scheduled:
+                            self._drain_scheduled = True
+                            self._loop.call_soon_threadsafe(self._drain_from_loop)
+                    else:
+                        self._drain()
+
+    def _drain_from_loop(self) -> None:
+        with self._lock:
+            self._drain_scheduled = False
+            if self._phase == "running" and not self._processing:
+                self._drain()
 
     def _drain(self, initial: bool = False) -> None:
         self._processing = True
@@ -365,19 +389,29 @@ class Actor:
             effects, self._effects = self._effects, []
         else:
             self._snapshot, effects = engine.transition_live(self.snapshot, event)
-        for effect in effects:
+        for index, item in enumerate(effects):
             if self._phase == "closed":
                 return
+            effect = item.effect
             try:
                 self._execute(effect)
             except Exception as exc:
                 self._snapshot, recovery = engine.recover(
-                    self.snapshot, exc, effect.data.get("stateId")
+                    self.snapshot, exc, item.owner, owned=True
                 )
-                for item in recovery:
+                active = {engine.names[path] for path in engine.active(self.snapshot.value)}
+                remaining = [
+                    pending
+                    for pending in effects[index + 1 :]
+                    if pending.phase == "enter"
+                    and pending.owner in active
+                    or pending.phase == "exit"
+                    and pending.owner not in active
+                ]
+                for pending in [*remaining, *recovery]:
                     if self._phase == "closed":
                         return
-                    self._execute(item)
+                    self._execute(pending.effect)
                 break
         if self.snapshot.status != "error":
             for observer in tuple(self._observers):
@@ -482,7 +516,9 @@ class Actor:
                     current = asyncio.get_running_loop()
                 except RuntimeError:
                     current = None
-                if current is loop:
+                if child.task is asyncio.current_task(loop=loop):
+                    pass
+                elif current is loop:
                     child.task.cancel()
                 elif not loop.is_closed():
                     loop.call_soon_threadsafe(child.task.cancel)
@@ -577,7 +613,11 @@ class Actor:
                                 self.send(event)
 
                     scope = CallbackScope(child.input, child.receivers.append, send_back)
-                    child.cleanup = logic.start(scope)
+                    cleanup = logic.start(scope)
+                    if self._children.get(key) is child:
+                        child.cleanup = cleanup
+                    else:
+                        _notify(cleanup)
                     return
                 result = logic(child.input)
                 if isinstance(result, AsyncIterator):

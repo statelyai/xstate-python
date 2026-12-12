@@ -37,6 +37,7 @@ class System:
     _actors: dict[Address, _Instance] = field(default_factory=dict)
     _timers: dict[tuple[Address, str], _Timer] = field(default_factory=dict)
     _sequence: int = 0
+    _stopped: frozenset[Address] = frozenset()
 
     @classmethod
     def initial(cls, machine: Machine, input: Any = None, *, time: float = 0) -> Result:
@@ -81,6 +82,7 @@ class _Turn:
         self.sequence = base._sequence
         self.queue: deque[tuple[Address, int, Event]] = deque()
         self.external: list[tuple[Address, Effect]] = []
+        self.stopped = set(base._stopped)
         self.steps = 0
 
     def next_id(self) -> int:
@@ -93,6 +95,7 @@ class _Turn:
     def start(self, address: Address, machine: Machine, input: Any, sync: bool) -> None:
         if address in self.actors:
             raise ValueError(f"Duplicate actor {address}")
+        self.stopped.discard(address)
         step = machine.initial(input)
         self.actors[address] = _Instance(machine, step[0], self.next_id(), sync)
         self.commit(address, step)
@@ -105,6 +108,12 @@ class _Turn:
             if key[0][: len(address)] == address:
                 del self.timers[key]
 
+    def stop_child(self, address: Address, child_id: str) -> None:
+        child = (*address, child_id)
+        self.stop(child)
+        self.stopped.add(child)
+        self.timers.pop((address, f"xstate.timeout.actor:{child_id}"), None)
+
     def commit(self, address: Address, step: Step) -> None:
         snapshot, effects = step
         actor = self.actors[address]
@@ -115,7 +124,7 @@ class _Turn:
             self.stop(address, keep=True)
         if address:
             identity = {"actorId": address[-1], "sessionId": actor.generation}
-            if actor.sync:
+            if actor.sync and snapshot.status == "active":
                 self.enqueue(
                     address[:-1],
                     {**identity, "type": "xstate.snapshot.actor", "snapshot": snapshot},
@@ -134,6 +143,7 @@ class _Turn:
     def execute(self, address: Address, machine: Machine, effect: Effect) -> None:
         data = effect.data
         if effect.kind == "spawn":
+            self.stopped.discard((*address, data["id"]))
             src = data["src"]
             logic = machine.actors[src] if isinstance(src, str) else src
             if isinstance(logic, Machine):
@@ -143,11 +153,27 @@ class _Turn:
                     data.get("input"),
                     data.get("syncSnapshot", False),
                 )
+                if data.get("timeout") is not None:
+                    child = self.actors[(*address, data["id"])]
+                    sequence = self.next_id()
+                    self.timers[address, f"xstate.timeout.actor:{data['id']}"] = _Timer(
+                        self.time + data["timeout"],
+                        sequence,
+                        address,
+                        self.actors[address].generation,
+                        {
+                            "type": "xstate.timeout.actor",
+                            "actorId": data["id"],
+                            "sessionId": child.generation,
+                        },
+                    )
                 return
         elif effect.kind == "stop":
             child = (*address, data["id"])
             if child in self.actors:
-                self.stop(child)
+                self.stop_child(address, data["id"])
+                return
+            if child in self.stopped:
                 return
         elif effect.kind == "cancel":
             self.timers.pop((address, data["id"]), None)
@@ -183,12 +209,18 @@ class _Turn:
                 "xstate.snapshot.actor",
                 "xstate.done.actor",
                 "xstate.error.actor",
+                "xstate.timeout.actor",
             ):
                 child = self.actors.get((*path, event["actorId"]))
                 if not child or child.generation != event["sessionId"]:
                     continue
+                if event["type"] in ("xstate.done.actor", "xstate.error.actor"):
+                    self.stop_child(path, event["actorId"])
             self.commit(path, actor.machine.transition(actor.snapshot, event))
 
     def finish(self) -> Result:
         self.drain()
-        return System(self.time, self.actors, self.timers, self.sequence), self.external
+        return (
+            System(self.time, self.actors, self.timers, self.sequence, frozenset(self.stopped)),
+            self.external,
+        )

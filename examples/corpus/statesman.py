@@ -184,8 +184,8 @@ sequencer = Machine(
 
 
 def report_progress(scope, enq):
-    value = scope.event.get("progress", 100)
-    if value >= 100:
+    value = scope.event.get("progress")
+    if not isinstance(value, int) or value >= 100:
         return transition("analyzing")
     previous = scope.context.get("progress")
     if previous is not None and value < previous:
@@ -549,7 +549,7 @@ CASES = [
                 {"progress": 60},
             ),
             (
-                {"type": "submit_measurement", "progress": 100},
+                {"type": "submit_measurement", "progress": None},
                 "analyzing",
                 {"progress": None, "command": None},
             ),

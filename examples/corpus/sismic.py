@@ -166,6 +166,11 @@ microwave = Machine(
                         initial="program mode",
                         on={
                             "timer_inc": tick(1),
+                            "timer_dec": lambda s, enq: (
+                                transition(context={"timer": s.context["timer"] - 1})
+                                if s.context["timer"] >= 0
+                                else None
+                            ),
                             "timer_reset": transition(context={"timer": 0}),
                             "door_opened": transition("#door opened.opened with item"),
                         },
@@ -479,6 +484,8 @@ CASES = [
             ("item_placed", {"door opened": "opened with item"}),
             ("door_closed", loaded({"program mode": "not ready"})),
             ("cooking_start", loaded({"program mode": "not ready"})),
+            ("timer_inc", loaded({"program mode": "ready"}), {"timer": 1}),
+            ("timer_dec", loaded({"program mode": "not ready"}), {"timer": 0}),
             ("timer_inc", loaded({"program mode": "ready"}), {"timer": 1}),
             ("cooking_start", loaded("cooking mode")),
             ("door_opened", {"door opened": "opened with item"}),

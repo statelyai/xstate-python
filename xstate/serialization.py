@@ -162,6 +162,11 @@ def load_definition(definition: str | bytes | dict, sources: dict) -> dict:
         for branch in state.get("choice", []):
             if "when" in branch:
                 branch["when"] = guard(branch["when"], path + "/choice/when")
+            if "actions" in branch:
+                branch["actions"] = actions(branch["actions"], path + "/choice/actions")
+        route = state.get("route")
+        if isinstance(route, dict) and "guard" in route:
+            route["guard"] = guard(route["guard"], path + "/route/guard")
         for key, child in _object(state.get("states", {}), path + "/states").items():
             node(child, f"{path}/states/{key}")
 

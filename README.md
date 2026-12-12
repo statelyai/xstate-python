@@ -139,6 +139,8 @@ with Actor.restore(review, json.loads(saved)) as resumed:
 
 Use JSON-compatible values and assign a machine ID and version. Change the version when checkpoints require migration. Pending function calls restart on restore. Use idempotent handlers or [a durable host](docs/durable.md) for external work.
 
+Restore timers with a clock that uses the same timebase as the clock that created the checkpoint. Timer deadlines are absolute clock values, so changing epochs can make restored timers fire early or late.
+
 ## Test behavior
 
 - [Explore shortest paths](examples/order.py) with explicit event examples. The search raises if it exceeds its snapshot limit.

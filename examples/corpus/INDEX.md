@@ -56,23 +56,23 @@ Run a case with `python -m examples.corpus GROUP/CASE` from the repository root.
 
 | Case | Source | Steps |
 | --- | --- | ---: |
-| [`elevator`](sismic.py#L426) | [Select floors and return to ground](https://github.com/AlexandreDecan/sismic/blob/f429973ef3e98d064167762d40195345c677bbf4/docs/examples/elevator/elevator.yaml#L3-L52) | 3 |
-| [`elevator-buttons`](sismic.py#L438) | [Emit a selection from four independent buttons](https://github.com/AlexandreDecan/sismic/blob/f429973ef3e98d064167762d40195345c677bbf4/docs/examples/elevator/elevator_buttons.yaml#L7-L23) | 2 |
-| [`forbidden-floor`](sismic.py#L446) | [Detect an arrival at the seventh floor](https://github.com/AlexandreDecan/sismic/blob/f429973ef3e98d064167762d40195345c677bbf4/docs/examples/elevator/tester_elevator_7th_floor_never_reached.yaml#L3-L27) | 9 |
-| [`return-deadline`](sismic.py#L458) | [Detect a missed ground-floor deadline](https://github.com/AlexandreDecan/sismic/blob/f429973ef3e98d064167762d40195345c677bbf4/docs/examples/elevator/tester_elevator_moves_after_10s.yaml#L3-L34) | 4 |
-| [`microwave`](sismic.py#L471) | [Load, program and interrupt a cooking cycle](https://github.com/AlexandreDecan/sismic/blob/f429973ef3e98d064167762d40195345c677bbf4/docs/examples/microwave/microwave.yaml#L19-L110) | 8 |
-| [`heating-start`](sismic.py#L488) | [Reject heating with an open door](https://github.com/AlexandreDecan/sismic/blob/f429973ef3e98d064167762d40195345c677bbf4/docs/examples/microwave/heating_on_property.yaml#L5-L21) | 4 |
-| [`heating-stop`](sismic.py#L501) | [Check the response deadline after opening the door](https://github.com/AlexandreDecan/sismic/blob/f429973ef3e98d064167762d40195345c677bbf4/docs/examples/microwave/heating_off_property.yaml#L8-L32) | 6 |
-| [`stopwatch`](sismic.py#L516) | [Keep counting during a lap display](https://github.com/AlexandreDecan/sismic/blob/f429973ef3e98d064167762d40195345c677bbf4/docs/examples/stopwatch/stopwatch.yaml#L14-L49) | 6 |
-| [`writer`](sismic.py#L531) | [Toggle nested formatting regions together](https://github.com/AlexandreDecan/sismic/blob/f429973ef3e98d064167762d40195345c677bbf4/docs/examples/writer_options.yaml#L3-L56) | 3 |
-| [`transient-hop`](sismic.py#L543) | [Skip an eventless intermediate state](https://github.com/AlexandreDecan/sismic/blob/f429973ef3e98d064167762d40195345c677bbf4/tests/yaml/simple.yaml#L5-L24) | 4 |
-| [`composite`](sismic.py#L567) | [Handle clicks at different depths](https://github.com/AlexandreDecan/sismic/blob/f429973ef3e98d064167762d40195345c677bbf4/tests/yaml/composite.yaml#L5-L30) | 4 |
-| [`shallow-history`](sismic.py#L602) | [Resume a paused three-state loop](https://github.com/AlexandreDecan/sismic/blob/f429973ef3e98d064167762d40195345c677bbf4/tests/yaml/history.yaml#L9-L40) | 5 |
-| [`deep-history`](sismic.py#L636) | [Restore two interrupted parallel processes](https://github.com/AlexandreDecan/sismic/blob/f429973ef3e98d064167762d40195345c677bbf4/tests/yaml/deep_history.yaml#L9-L59) | 6 |
-| [`parallel-reset`](sismic.py#L651) | [Reset one region and advance the other](https://github.com/AlexandreDecan/sismic/blob/f429973ef3e98d064167762d40195345c677bbf4/tests/yaml/parallel.yaml#L7-L56) | 3 |
-| [`nested-parallel`](sismic.py#L672) | [Advance four nested regions on different events](https://github.com/AlexandreDecan/sismic/blob/f429973ef3e98d064167762d40195345c677bbf4/tests/yaml/nested_parallel.yaml#L6-L90) | 3 |
-| [`parallel-final`](sismic.py#L697) | [Finish parallel regions independently](https://github.com/AlexandreDecan/sismic/blob/f429973ef3e98d064167762d40195345c677bbf4/tests/yaml/final.yaml#L6-L44) | 3 |
-| [`timer-chain`](sismic.py#L719) | [Advance through consecutive deadlines](https://github.com/AlexandreDecan/sismic/blob/f429973ef3e98d064167762d40195345c677bbf4/tests/yaml/timer.yaml#L5-L24) | 3 |
+| [`elevator`](sismic.py#L431) | [Select floors and return to ground](https://github.com/AlexandreDecan/sismic/blob/f429973ef3e98d064167762d40195345c677bbf4/docs/examples/elevator/elevator.yaml#L3-L52) | 3 |
+| [`elevator-buttons`](sismic.py#L443) | [Emit a selection from four independent buttons](https://github.com/AlexandreDecan/sismic/blob/f429973ef3e98d064167762d40195345c677bbf4/docs/examples/elevator/elevator_buttons.yaml#L7-L23) | 2 |
+| [`forbidden-floor`](sismic.py#L451) | [Detect an arrival at the seventh floor](https://github.com/AlexandreDecan/sismic/blob/f429973ef3e98d064167762d40195345c677bbf4/docs/examples/elevator/tester_elevator_7th_floor_never_reached.yaml#L3-L27) | 9 |
+| [`return-deadline`](sismic.py#L463) | [Detect a missed ground-floor deadline](https://github.com/AlexandreDecan/sismic/blob/f429973ef3e98d064167762d40195345c677bbf4/docs/examples/elevator/tester_elevator_moves_after_10s.yaml#L3-L34) | 4 |
+| [`microwave`](sismic.py#L476) | [Load, program and interrupt a cooking cycle](https://github.com/AlexandreDecan/sismic/blob/f429973ef3e98d064167762d40195345c677bbf4/docs/examples/microwave/microwave.yaml#L19-L110) | 10 |
+| [`heating-start`](sismic.py#L495) | [Reject heating with an open door](https://github.com/AlexandreDecan/sismic/blob/f429973ef3e98d064167762d40195345c677bbf4/docs/examples/microwave/heating_on_property.yaml#L5-L21) | 4 |
+| [`heating-stop`](sismic.py#L508) | [Check the response deadline after opening the door](https://github.com/AlexandreDecan/sismic/blob/f429973ef3e98d064167762d40195345c677bbf4/docs/examples/microwave/heating_off_property.yaml#L8-L32) | 6 |
+| [`stopwatch`](sismic.py#L523) | [Keep counting during a lap display](https://github.com/AlexandreDecan/sismic/blob/f429973ef3e98d064167762d40195345c677bbf4/docs/examples/stopwatch/stopwatch.yaml#L14-L49) | 6 |
+| [`writer`](sismic.py#L538) | [Toggle nested formatting regions together](https://github.com/AlexandreDecan/sismic/blob/f429973ef3e98d064167762d40195345c677bbf4/docs/examples/writer_options.yaml#L3-L56) | 3 |
+| [`transient-hop`](sismic.py#L550) | [Skip an eventless intermediate state](https://github.com/AlexandreDecan/sismic/blob/f429973ef3e98d064167762d40195345c677bbf4/tests/yaml/simple.yaml#L5-L24) | 4 |
+| [`composite`](sismic.py#L574) | [Handle clicks at different depths](https://github.com/AlexandreDecan/sismic/blob/f429973ef3e98d064167762d40195345c677bbf4/tests/yaml/composite.yaml#L5-L30) | 4 |
+| [`shallow-history`](sismic.py#L609) | [Resume a paused three-state loop](https://github.com/AlexandreDecan/sismic/blob/f429973ef3e98d064167762d40195345c677bbf4/tests/yaml/history.yaml#L9-L40) | 5 |
+| [`deep-history`](sismic.py#L643) | [Restore two interrupted parallel processes](https://github.com/AlexandreDecan/sismic/blob/f429973ef3e98d064167762d40195345c677bbf4/tests/yaml/deep_history.yaml#L9-L59) | 6 |
+| [`parallel-reset`](sismic.py#L658) | [Reset one region and advance the other](https://github.com/AlexandreDecan/sismic/blob/f429973ef3e98d064167762d40195345c677bbf4/tests/yaml/parallel.yaml#L7-L56) | 3 |
+| [`nested-parallel`](sismic.py#L679) | [Advance four nested regions on different events](https://github.com/AlexandreDecan/sismic/blob/f429973ef3e98d064167762d40195345c677bbf4/tests/yaml/nested_parallel.yaml#L6-L90) | 3 |
+| [`parallel-final`](sismic.py#L704) | [Finish parallel regions independently](https://github.com/AlexandreDecan/sismic/blob/f429973ef3e98d064167762d40195345c677bbf4/tests/yaml/final.yaml#L6-L44) | 3 |
+| [`timer-chain`](sismic.py#L726) | [Advance through consecutive deadlines](https://github.com/AlexandreDecan/sismic/blob/f429973ef3e98d064167762d40195345c677bbf4/tests/yaml/timer.yaml#L5-L24) | 3 |
 
 ## automat
 
@@ -209,5 +209,5 @@ Run a case with `python -m examples.corpus GROUP/CASE` from the repository root.
 | [`pybreaker`](wild.py#L402) | [PyBreaker recovery threshold](https://github.com/danielfm/pybreaker/blob/2b0b965fcfc7705ca9a776c614ea6cb3ec3fe783/src/pybreaker/__init__.py#L818-L898) | 6 |
 | [`botocore`](wild.py#L428) | [Botocore waiter budget](https://github.com/boto/botocore/blob/6fef750439c40925c6eb527933ebfa1def1fbf05/botocore/waiter.py#L338-L394) | 3 |
 | [`tenacity`](wild.py#L440) | [Tenacity retry loop](https://github.com/jd/tenacity/blob/72a0d432ffbd14ef7f5d8d41798a3c296db53cfd/tenacity/__init__.py#L423-L509) | 3 |
-| [`httpx`](wild.py#L465) | [HTTPX raw response consumption](https://github.com/encode/httpx/blob/e347fb5e93b91f7cf63a575f595f33db8d90fe20/httpx/_models.py#L928-L973) | 4 |
-| [`anyio`](wild.py#L486) | [AnyIO drain after last sender closes](https://github.com/agronholm/anyio/blob/ab0a88f80c7cb4c0e55b7c30ecb8f998b16f3f75/src/anyio/streams/memory.py#L92-L114) | 3 |
+| [`httpx`](wild.py#L465) | [HTTPX raw response consumption](https://github.com/encode/httpx/blob/e347fb5e93b91f7cf63a575f595f33db8d90fe20/httpx/_models.py#L928-L973) | 5 |
+| [`anyio`](wild.py#L491) | [AnyIO drain after last sender closes](https://github.com/agronholm/anyio/blob/ab0a88f80c7cb4c0e55b7c30ecb8f998b16f3f75/src/anyio/streams/memory.py#L92-L114) | 3 |

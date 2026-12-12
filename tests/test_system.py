@@ -67,19 +67,28 @@ def test_completed_child_is_removed_before_parent_reuses_its_id():
     child = Machine({"type": "final", "output": 1})
     root = Machine(
         {
+            "context": {"completions": 0},
             "initial": "running",
             "states": {
-                "running": {"invoke": {"id": "job", "src": child, "onDone": {"target": "ready"}}},
-                "ready": {"on": {"restart": {"target": "running"}}},
+                "running": {
+                    "invoke": {
+                        "id": "job",
+                        "src": child,
+                        "onDone": lambda s, enq: {
+                            "context": {"completions": s.context["completions"] + 1}
+                        },
+                    },
+                    "on": {"restart": {"target": "running", "reenter": True}},
+                }
             },
         }
     )
     initial, effects = System.initial(root)
-    assert initial.snapshot().value == "ready"
+    assert initial.snapshot().context == {"completions": 1}
     assert ("job",) not in initial._actors
     assert not effects
     restarted, effects = initial.send("restart")
-    assert restarted.snapshot().value == "ready"
+    assert restarted.snapshot().context == {"completions": 2}
     assert ("job",) not in restarted._actors
     assert not effects
 

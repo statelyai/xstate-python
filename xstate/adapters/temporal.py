@@ -9,7 +9,7 @@ from typing import Any
 from temporalio import activity, workflow
 from temporalio.exceptions import ActivityError
 
-from ..durable import DurableHost, Operation
+from ..durable import DurableHost, Operation, OperationReceipt
 
 
 def action_activity(name: str, fn: Callable[..., Any]) -> Callable:
@@ -32,6 +32,7 @@ class TemporalHost(DurableHost):
         self._mailbox: asyncio.Queue[dict] = asyncio.Queue()
         self._timers: dict[str, asyncio.TimerHandle] = {}
         self._activities: dict[str, asyncio.Task] = {}
+        self._receipts: dict[str, OperationReceipt] = {}
 
     def now_ms(self) -> int:
         return workflow.time_ns() // 1_000_000
@@ -42,7 +43,9 @@ class TemporalHost(DurableHost):
     async def wait_for_event(self, id: str) -> dict:
         return await self._mailbox.get()
 
-    async def execute(self, operation: Operation) -> None:
+    async def execute(self, operation: Operation) -> OperationReceipt:
+        if receipt := self._receipts.get(operation.id):
+            return receipt
         kind = operation.effect.kind
         data = operation.effect.data
         if kind == "action" and isinstance(data["type"], str):
@@ -70,6 +73,9 @@ class TemporalHost(DurableHost):
             workflow.logger.info(" ".join(map(str, data["args"])))
         else:
             raise NotImplementedError(f"TemporalHost needs a custom handler for {kind}")
+        receipt = OperationReceipt(operation)
+        self._receipts[operation.id] = receipt
+        return receipt
 
     async def _invoke(self, operation: Operation) -> None:
         data = operation.effect.data

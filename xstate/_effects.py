@@ -4,11 +4,19 @@ from __future__ import annotations
 
 import math
 import re
+from dataclasses import dataclass
 from typing import Any
 
 from ._chart import many
 from .effects import Enqueue
 from .model import Effect, Scope, as_event
+
+
+@dataclass(frozen=True, slots=True)
+class OwnedEffect:
+    effect: Effect
+    owner: str | None = None
+    phase: str = "action"
 
 
 def resolve(value: Any, scope: Scope):
@@ -26,6 +34,8 @@ def run_handler(handler, scope: Scope):
         result = {}
     if not isinstance(result, dict):
         raise TypeError("An enqueueing handler must return a dictionary or None")
+    if "type" in result:
+        return {"effects": [*enq._effects, result]}
     return {**result, "effects": [*enq._effects, *many(result.get("effects"))]}
 
 
@@ -88,21 +98,27 @@ def timers(state, name):
 class Effects:
     def __init__(self, machine):
         self.machine = machine
-        self.pending: list[Effect] = []
+        self.pending: list[OwnedEffect] = []
         self.raised = []
 
-    def settle(self) -> list[Effect]:
+    def append(self, effect: Effect, owner: str | None = None, phase: str = "action") -> None:
+        self.pending.append(OwnedEffect(effect, owner, phase))
+
+    def settle(self, *, owned: bool = False) -> list[Effect] | list[OwnedEffect]:
         """Children whose entire lifetime fits inside one turn never start."""
         starts = {}
         skipped: set[int] = set()
-        for index, effect in enumerate(self.pending):
+        for index, item in enumerate(self.pending):
+            effect = item.effect
             if effect.kind == "spawn":
                 starts[effect.data["id"]] = index
             elif effect.kind == "stop" and effect.data["id"] in starts:
                 skipped.update((starts.pop(effect.data["id"]), index))
         if not skipped:
-            return self.pending
-        return [effect for i, effect in enumerate(self.pending) if i not in skipped]
+            result = self.pending
+        else:
+            result = [effect for i, effect in enumerate(self.pending) if i not in skipped]
+        return result if owned else [item.effect for item in result]
 
     def delay(self, value, scope):
         if isinstance(value, str):
@@ -120,20 +136,22 @@ class Effects:
                 data["syncSnapshot"] = True
             if "registryKey" in invoke:
                 data["registryKey"] = invoke["registryKey"]
-            self.pending.append(Effect("spawn", data))
+            self.append(Effect("spawn", data), name, "enter")
         for key, delay, event in timers(state, name):
-            self.pending.append(
+            self.append(
                 Effect(
                     "schedule",
                     {"id": key, "delay": self.delay(delay, scope), "event": event, "to": "#_self"},
-                )
+                ),
+                name,
+                "enter",
             )
 
     def exit(self, state, name, invokes):
         for key, _, _ in reversed(list(timers(state, name))):
-            self.pending.append(Effect("cancel", {"id": key}))
+            self.append(Effect("cancel", {"id": key}), name, "exit")
         for key in invokes:
-            self.pending.append(Effect("stop", {"id": key}))
+            self.append(Effect("stop", {"id": key}), name, "exit")
 
     def apply(self, result, scope, state_id):
         context = scope.context
@@ -167,7 +185,7 @@ class Effects:
                 if data.get("delay") is None:
                     self.raised.append(event)
                 else:
-                    self.pending.append(
+                    self.append(
                         Effect(
                             "schedule",
                             {
@@ -176,11 +194,12 @@ class Effects:
                                 "delay": self.delay(data["delay"], scope),
                                 "to": "#_self",
                             },
-                        )
+                        ),
+                        state_id,
                     )
             elif kind == "action":
                 args, kwargs = arguments(data)
-                self.pending.append(
+                self.append(
                     Effect(
                         "action",
                         {
@@ -189,8 +208,9 @@ class Effects:
                             "args": args,
                             "kwargs": kwargs,
                         },
-                    )
+                    ),
+                    state_id,
                 )
             else:
-                self.pending.append(Effect(kind, data))
+                self.append(Effect(kind, data), state_id)
         return context

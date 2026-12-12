@@ -68,7 +68,7 @@ def threshold(level, target):
 
 
 def signup(scope, enq):
-    if not scope.event["token"]:
+    if not scope.event.get("token"):
         return {"reject": [{"type": "token.required"}]}
     return transition("signup_complete", context={"verified": True})
 
@@ -305,7 +305,7 @@ CASES = [
             }
         ),
         [
-            ({"type": "signup", "token": ""}, "signup_incomplete", {"verified": False}),
+            ({"type": "signup"}, "signup_incomplete", {"verified": False}),
             ({"type": "signup", "token": "demo"}, "signup_complete", {"verified": True}),
             ("enable", "operational_enabled"),
             ("disable", "operational_disabled"),

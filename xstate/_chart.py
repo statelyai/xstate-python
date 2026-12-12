@@ -94,7 +94,9 @@ class Chart:
         if kind == "history":
             if not path or not state.get("target"):
                 raise ValueError(f"Missing history target at {name!r}")
-            self.targets(path, state["target"])
+            targets = self.targets(path, state["target"])
+            if any(target == path[:-1] or not under(target, path[:-1]) for target in targets):
+                raise ValueError(f"History target must stay inside {self.names[path[:-1]]!r}")
         if kind == "choice":
             choice = state.get("choice")
             if isinstance(choice, list):

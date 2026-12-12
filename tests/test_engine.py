@@ -445,10 +445,7 @@ def test_atomic_reentry_inside_parallel_keeps_sibling_region():
         {
             "type": "parallel",
             "states": {
-                "left": {
-                    "initial": "idle",
-                    "states": {"idle": {"on": {"restart": {"target": "idle", "reenter": True}}}},
-                },
+                "left": {"on": {"restart": {"target": "left", "reenter": True}}},
                 "right": {
                     "initial": "idle",
                     "states": {
@@ -460,7 +457,7 @@ def test_atomic_reentry_inside_parallel_keeps_sibling_region():
         }
     )
     assert machine.run(["advance", "restart"]).value == {
-        "left": "idle",
+        "left": {},
         "right": "ready",
     }
 

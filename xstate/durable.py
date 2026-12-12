@@ -32,11 +32,19 @@ class Operation:
             await result
 
 
+@dataclass(frozen=True)
+class OperationReceipt:
+    """The operation a host accepted and any immediate replies it captured."""
+
+    operation: Operation
+    replies: tuple[dict, ...] = ()
+
+
 class DurableHost:
     """Override these hooks to connect a workflow engine or persistent mailbox."""
 
-    async def execute(self, operation: Operation) -> list[dict] | None:
-        """Accept one operation. Return any immediate replies to the root."""
+    async def execute(self, operation: Operation) -> OperationReceipt:
+        """Accept one operation and return the journaled receipt."""
         raise NotImplementedError(f"unhandled effect: {operation.effect.kind}")
 
     async def wait_for_event(self, id: str) -> dict:
@@ -99,7 +107,7 @@ class Durable:
             for i, timer in enumerate(saved["timers"].values()):
                 remaining = max(0, timer["due"] - self.host.now_ms())
                 op = self._schedule(f"restore:{index}:{i}", timer, remaining)
-                saved["inbox"].extend(await self.host.execute(op) or ())
+                saved["inbox"].extend((await self._accept(op)).replies)
             self._state = state
             self._index = index
             self._waits = saved["waits"]
@@ -186,6 +194,17 @@ class Durable:
         )
         return Operation(key, self.address, effect)
 
+    async def _accept(self, operation: Operation) -> OperationReceipt:
+        receipt = await self.host.execute(operation)
+        if not isinstance(receipt, OperationReceipt):
+            raise TypeError("DurableHost.execute must return an OperationReceipt")
+        if (receipt.operation.id, receipt.operation.address) != (
+            operation.id,
+            operation.address,
+        ):
+            raise ValueError("Operation receipt does not match the requested operation")
+        return receipt
+
     async def _commit(
         self,
         state: Snapshot,
@@ -221,7 +240,6 @@ class Durable:
                         "occurrence": key,
                         "due": self.host.now_ms() + data["delay"],
                     }
-                    timers[timer_id] = timer
                     op = self._schedule(key, timer, data["delay"])
                 elif effect.kind == "cancel":
                     timers.pop(data["id"], None)
@@ -230,14 +248,16 @@ class Durable:
                     op = Operation(key, self.address, Effect("spawn", {**data, "sessionId": key}))
                 elif effect.kind == "stop":
                     children.pop(data["id"], None)
-                replies.extend(await self.host.execute(op) or ())
+                receipt = await self._accept(op)
+                if effect.kind == "schedule":
+                    accepted = receipt.operation.effect.data
+                    timers[accepted["id"]] = {**timer, "due": accepted["due"]}
+                replies.extend(receipt.replies)
             if state.status != "active":
                 for kind, pending in [("cancel", timers.keys()), ("stop", children.keys())]:
                     for i, item in enumerate(pending):
                         key = f"{self._index}:{kind}:{i}"
-                        await self.host.execute(
-                            Operation(key, self.address, Effect(kind, {"id": item}))
-                        )
+                        await self._accept(Operation(key, self.address, Effect(kind, {"id": item})))
                 timers.clear()
                 children.clear()
             self._state = state

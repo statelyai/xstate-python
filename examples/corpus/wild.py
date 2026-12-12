@@ -471,13 +471,18 @@ CASES = [
             "unread",
             {
                 "unread": {"iter_raw": "consuming", "close": "closed"},
-                "consuming": {"chunk": "consuming", "exhausted": "consumed"},
+                "consuming": {
+                    "iter_raw": transition(context={"error": "StreamConsumed"}),
+                    "chunk": "consuming",
+                    "exhausted": "consumed",
+                },
                 "consumed": {"iter_raw": transition(context={"error": "StreamConsumed"})},
                 "closed": {"iter_raw": transition(context={"error": "StreamClosed"})},
             },
         ),
         [
             ("iter_raw", "consuming"),
+            ("iter_raw", "consuming", {"error": "StreamConsumed"}),
             ("chunk", "consuming"),
             ("exhausted", "consumed"),
             ("iter_raw", "consumed", {"error": "StreamConsumed"}),
