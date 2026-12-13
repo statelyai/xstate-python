@@ -1,36 +1,9 @@
 """Run the whole corpus or inspect a specific trace."""
 
 import argparse
-import ast
 import json
-from pathlib import Path
 
-from . import COLLECTIONS
-
-
-def index() -> str:
-    lines = [
-        "# Scenario index",
-        "",
-        "Run a case with `python -m examples.corpus GROUP/CASE` from the repository root. The first link opens the Python model. The second opens the source at the revision used for the port.",
-    ]
-    for group, cases in COLLECTIONS.items():
-        filename = group.replace("-", "_") + ".py"
-        tree = ast.parse(Path(__file__).with_name(filename).read_text(encoding="utf-8"))
-        locations = {
-            node.args[0].value: node.lineno
-            for node in ast.walk(tree)
-            if isinstance(node, ast.Call)
-            and isinstance(node.func, ast.Name)
-            and node.func.id == "Case"
-            and isinstance(node.args[0], ast.Constant)
-        }
-        lines.extend(["", f"## {group}", "", "| Case | Source | Steps |", "| --- | --- | ---: |"])
-        for case in cases:
-            lines.append(
-                f"| [`{case.slug}`]({filename}#L{locations[case.slug]}) | [{case.title}]({case.source}) | {len(case.steps)} |"
-            )
-    return "\n".join(lines) + "\n"
+from .catalog import collections, machines
 
 
 def main():
@@ -40,13 +13,24 @@ def main():
     parser.add_argument(
         "--restore", action="store_true", help="Resume from a JSON checkpoint before each step"
     )
-    parser.add_argument("--index", action="store_true", help="Print the Markdown index")
+    parser.add_argument(
+        "--index", action="store_true", help="Print machine paths and upstream sources as JSON"
+    )
     args = parser.parse_args()
     if args.index:
-        print(index(), end="")
+        print(
+            json.dumps(
+                {
+                    f"{group}/{case.slug}": {"file": str(path), "source": case.source}
+                    for group, path, cases in machines()
+                    for case in cases
+                },
+                indent=2,
+            )
+        )
         return
     count = steps = 0
-    for group, cases in COLLECTIONS.items():
+    for group, cases in collections().items():
         for case in cases:
             name = f"{group}/{case.slug}"
             if args.target not in (None, group, name):

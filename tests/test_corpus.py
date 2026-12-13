@@ -5,8 +5,9 @@ from pathlib import Path
 import pytest
 
 from examples.comparison import EXPECTED, xstate_review
-from examples.corpus import COLLECTIONS
-from examples.corpus.__main__ import index
+from examples.corpus.catalog import collections, machines
+
+COLLECTIONS = collections()
 
 
 @pytest.mark.parametrize(
@@ -42,8 +43,15 @@ def test_bad_expectation_fails_at_the_first_event():
         replace(case, steps=[("start", "invalid")]).run()
 
 
-def test_index_is_current():
-    path = Path(__file__).parents[1] / "examples/corpus/INDEX.md"
-    assert index() == path.read_text(encoding="utf-8"), (
-        "Regenerate with python -m examples.corpus --index > examples/corpus/INDEX.md"
-    )
+def test_one_file_per_machine():
+    root = Path(__file__).parents[1] / "examples/corpus"
+    assert not list(root.rglob("*.md"))
+    seen = set()
+    for _, path, cases in machines():
+        assert cases, path
+        machine = cases[0].machine
+        assert all(c.machine is machine for c in cases), path
+        assert machine not in seen, path
+        seen.add(machine)
+    assert len(seen) >= 162
+    assert sum(map(len, COLLECTIONS.values())) >= 165

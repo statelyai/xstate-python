@@ -174,4 +174,4 @@ Restore timers with a clock that uses the same timebase as the clock that create
 
 ## Compare Python libraries
 
-[Compare eight libraries](examples/corpus/README.md) or [browse 165 runnable scenarios](examples/corpus/INDEX.md). Run `python -m examples.corpus wild/twisted` from the repository root to trace a reconnect during shutdown.
+[Compare eight libraries](examples/corpus/__init__.py) or [browse 162 machines and 165 scenarios](examples/corpus). Each machine has its own Python module. Run `python -m examples.corpus wild/twisted` from the repository root to trace a reconnect during shutdown.
