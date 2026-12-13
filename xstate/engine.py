@@ -94,10 +94,7 @@ class Engine(Chart):
             move = turn.match(parent, False, recovery=True)
             if move:
                 turn.take([move])
-                recovered = turn.settle(owned=owned)
-                if owned:
-                    return recovered
-                return self.machine._checked(recovered)
+                return self.machine._checked(turn.settle(owned=owned))
         raise error
 
     def _run(self, turn, snapshot, event, *, owned=False):

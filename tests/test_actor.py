@@ -391,6 +391,37 @@ def test_action_error_recovers_only_its_parallel_region():
         assert actor.snapshot.value == {"left": "ok", "right": "failed"}
 
 
+@pytest.mark.parametrize("failure", ["action", "handler"])
+def test_error_recovery_validates_recovered_context(failure):
+    def validate(kind, value):
+        if kind == "context" and value["n"] < 0:
+            raise ValueError("negative n")
+
+    def fail(*_):
+        raise RuntimeError("boom")
+
+    go = {"actions": [fail]} if failure == "action" else fail
+    machine = Machine(
+        {
+            "initial": "ok",
+            "context": {"n": 0},
+            "states": {
+                "ok": {
+                    "on": {"go": go},
+                    "onError": {"target": "failed", "context": {"n": -1}},
+                },
+                "failed": {},
+            },
+        },
+        validate=validate,
+    )
+    with Actor(machine) as actor:
+        actor.send("go")
+        assert actor.snapshot.status == "error"
+        assert str(actor.snapshot.error) == "negative n"
+        assert actor.snapshot.context == {"n": 0}
+
+
 def test_action_error_uses_departed_source_and_reconciles_lifecycle_effects():
     child = Machine({})
     machine = Machine(
@@ -446,6 +477,7 @@ def test_stream_self_exit_finishes_generator_cleanup():
                 yield {"type": "leave"}
                 await asyncio.Future()
             finally:
+                await asyncio.sleep(0)
                 closed.set()
 
         machine = Machine(
@@ -463,6 +495,56 @@ def test_stream_self_exit_finishes_generator_cleanup():
         actor = Actor(machine).start()
         await asyncio.wait_for(closed.wait(), 1)
         assert actor.snapshot.value == "idle"
+
+    asyncio.run(run())
+
+
+def test_coroutine_self_exit_cancels_invocation():
+    async def run():
+        closed = asyncio.Event()
+
+        async def job(_):
+            try:
+                actor.send("leave")
+                await asyncio.Future()
+            finally:
+                closed.set()
+
+        machine = Machine(
+            {
+                "initial": "active",
+                "states": {
+                    "active": {
+                        "invoke": {"id": "job", "src": job},
+                        "on": {"leave": {"target": "idle"}},
+                    },
+                    "idle": {},
+                },
+            }
+        )
+        actor = Actor(machine).start()
+        await asyncio.wait_for(closed.wait(), 1)
+        assert actor.snapshot.value == "idle"
+
+    asyncio.run(run())
+
+
+def test_stop_from_thread_cancels_running_invocation():
+    async def run():
+        closed = asyncio.Event()
+
+        async def job(_):
+            stopper = threading.Thread(target=actor.stop)
+            stopper.start()
+            stopper.join()
+            try:
+                await asyncio.Future()
+            finally:
+                closed.set()
+
+        actor = Actor(Machine({"invoke": {"id": "job", "src": job}})).start()
+        await asyncio.wait_for(closed.wait(), 1)
+        assert actor.snapshot.status == "stopped"
 
     asyncio.run(run())
 

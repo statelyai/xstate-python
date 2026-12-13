@@ -193,7 +193,14 @@ class Durable(Generic[C, E, OutputT, InputT]):
     def _schedule(self, key: str, timer: dict[str, Any], delay: int) -> Operation:
         firing = {"type": "xstate.timer", "id": timer["id"], "occurrence": timer["occurrence"]}
         effect = Effect(
-            "schedule", {"id": timer["id"], "delay": delay, "event": firing, "due": timer["due"]}
+            "schedule",
+            {
+                "id": timer["id"],
+                "delay": delay,
+                "event": firing,
+                "due": timer["due"],
+                "delivery": {"to": timer["to"], "event": timer["event"]},
+            },
         )
         return Operation(key, self.address, effect)
 
@@ -209,6 +216,14 @@ class Durable(Generic[C, E, OutputT, InputT]):
             operation.address,
         ):
             raise ValueError("Operation receipt does not match the requested operation")
+        expected = operation.effect
+        accepted = receipt.operation.effect
+        if expected.kind == accepted.kind == "schedule":
+            # A retry keeps the original deadline. Restore recomputes the remaining delay.
+            variable = "delay" if operation.id.startswith("restore:") else "due"
+            expected = Effect("schedule", {**expected.data, variable: accepted.data.get(variable)})
+        if accepted != expected:
+            raise ValueError("Operation receipt does not match the requested effect")
         return receipt
 
     async def _commit(

@@ -140,6 +140,7 @@ class _Child:
     registry_key: str | None = None
     actor: Actor | None = None
     task: asyncio.Future[Any] | None = None
+    stream: bool = False
     receivers: list[Callable[[dict[str, Any]], None]] = field(
         default_factory=list[Callable[[dict[str, Any]], None]]
     )
@@ -544,10 +545,10 @@ class Actor(Generic[C, E, OutputT, InputT]):
                     current = asyncio.get_running_loop()
                 except RuntimeError:
                     current = None
-                if child.task is asyncio.current_task(loop=loop):
-                    pass
-                elif current is loop:
-                    child.task.cancel()
+                if current is loop:
+                    # A stream that exits its own state stops in _consume and finishes cleanup.
+                    if not (child.stream and child.task is asyncio.current_task()):
+                        child.task.cancel()
                 elif not loop.is_closed():
                     loop.call_soon_threadsafe(child.task.cancel)
 
@@ -649,6 +650,7 @@ class Actor(Generic[C, E, OutputT, InputT]):
                     return
                 result = logic(child.input)
                 if _is_stream(result):
+                    child.stream = True
                     result = self._consume(child, result)
                 if not inspect.isawaitable(result):
                     done(result)

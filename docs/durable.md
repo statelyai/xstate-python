@@ -140,7 +140,8 @@ format.
 
 - Use a unique execution key and `operation.id` to deduplicate effects.
   A failed turn retains the previous snapshot. A retry can repeat accepted
-  operations. Return the same replies on retry. Journal external events by
+  operations. Retry the same input. Return the original operation and its
+  replies on retry. A receipt for a different effect fails the turn. Journal external events by
   wait ID until you commit the checkpoint with the event receipt.
 - Process one turn at a time. Return immediate replies as a list of events.
   `step()` drains captured replies before calling the host's wait method.

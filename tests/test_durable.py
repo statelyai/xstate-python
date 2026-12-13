@@ -261,3 +261,65 @@ def test_completed_child_token_is_retired():
         assert not execution.checkpoint()["children"]
 
     asyncio.run(run())
+
+
+@pytest.mark.parametrize(
+    "other",
+    [
+        {"type": "other", "params": [1]},
+        {"type": "audit", "params": [2]},
+        {"type": "@xstate.log", "args": ["different"]},
+    ],
+)
+def test_retry_rejects_receipt_for_different_effect(other):
+    class Retry(Host):
+        async def execute(self, operation):
+            if operation.id == "1:1":
+                raise OSError("retry")
+            return await super().execute(operation)
+
+    async def run():
+        machine = Machine(
+            {
+                "on": {
+                    "A": {"actions": [{"type": "audit", "params": [1]}, "finish"]},
+                    "B": {"actions": [other]},
+                }
+            }
+        )
+        host = Retry()
+        runner = Durable(machine, host)
+        await runner.start()
+        saved = runner.checkpoint()
+        with pytest.raises(OSError):
+            await runner.send("A")
+        with pytest.raises(ValueError, match="receipt"):
+            await runner.send("B")
+        assert runner.checkpoint() == saved
+
+    asyncio.run(run())
+
+
+def test_retry_rejects_changed_timer_delivery():
+    def timer(name):
+        return {"type": "@xstate.raise", "event": {"type": name}, "delay": 10}
+
+    machine = Machine(
+        {"on": {"A": {"actions": [timer("first"), "work"]}, "B": {"actions": [timer("second")]}}}
+    )
+
+    class Retry(Host):
+        async def execute(self, operation):
+            if operation.effect.kind == "action":
+                raise OSError("retry")
+            return await super().execute(operation)
+
+    async def run():
+        runner = Durable(machine, Retry())
+        await runner.start()
+        with pytest.raises(OSError):
+            await runner.send("A")
+        with pytest.raises(ValueError, match="receipt"):
+            await runner.send("B")
+
+    asyncio.run(run())
