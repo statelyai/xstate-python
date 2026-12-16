@@ -20,11 +20,22 @@ Or use uv in your project.
 uv add xstate
 ```
 
-If you installed `statelyai-xstate`, remove it and reinstall `xstate`. Both distributions provide the `xstate` module, so removing `statelyai-xstate` can delete files that `xstate` needs.
+### Upgrade an existing installation
+
+To upgrade from `xstate` 0.0.1, run `python -m pip install --upgrade xstate` or `uv add "xstate>=1"`.
+
+If you installed the `statelyai-xstate` beta, remove it first. Both distributions provide the `xstate` module. With pip, reinstall `xstate` to restore any shared files.
 
 ```sh
 python -m pip uninstall statelyai-xstate
 python -m pip install --force-reinstall xstate
+```
+
+In a uv project, replace the beta dependency and reinstall the module.
+
+```sh
+uv remove statelyai-xstate
+uv add xstate --reinstall-package xstate
 ```
 
 ## Typed machines
