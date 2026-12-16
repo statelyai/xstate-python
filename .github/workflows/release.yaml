@@ -20,8 +20,8 @@ jobs:
           import os, tomllib
           from pathlib import Path
           project = tomllib.loads(Path("pyproject.toml").read_text())["project"]
-          if project["name"] != "xstate":
-              raise SystemExit("Expected the xstate distribution")
+          if project["name"] != "statelyai-xstate" or project["version"] != "6.0.0b12.post2":
+              raise SystemExit("Expected the final statelyai-xstate deprecation release")
           version = project["version"]
           if os.environ["GITHUB_REF_NAME"] != f"v{version}":
               raise SystemExit(f"Expected tag v{version}")
