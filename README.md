@@ -8,10 +8,17 @@ This rewrite targets `xstate@6.0.0-beta.12`. It changes the previous Python API.
 
 ## Install
 
-Use Python 3.11 or later. If you installed `statelyai-xstate`, remove it before installing `xstate`. Both distributions provide the `xstate` module.
+Use Python 3.11 or later.
 
 ```sh
-pip install xstate
+python -m pip install xstate
+```
+
+If you installed `statelyai-xstate`, remove it and reinstall `xstate`. Both distributions provide the `xstate` module, so removing `statelyai-xstate` can delete files that `xstate` needs.
+
+```sh
+python -m pip uninstall statelyai-xstate
+python -m pip install --force-reinstall "xstate>=6"
 ```
 
 Or use uv in your project.
