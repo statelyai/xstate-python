@@ -4,7 +4,7 @@
 
 Define a statechart in Python or load an XState v6 JSON definition. Replay events in a test, run a local actor, or connect a workflow host.
 
-This rewrite targets `xstate@6.0.0-beta.12`. It changes the previous Python API. See [compatibility and limits](https://github.com/statelyai/xstate-python/blob/v6.0.0/docs/compatibility.md) before migrating.
+XState for Python 1.0 targets JavaScript `xstate@6.0.0-beta.12`. The Python API has changed since 0.0.1. See [compatibility and limits](https://github.com/statelyai/xstate-python/blob/v1.0.0/docs/compatibility.md) before migrating.
 
 ## Install
 
@@ -14,22 +14,22 @@ Use Python 3.11 or later.
 python -m pip install xstate
 ```
 
-If you installed `statelyai-xstate`, remove it and reinstall `xstate`. Both distributions provide the `xstate` module, so removing `statelyai-xstate` can delete files that `xstate` needs.
-
-```sh
-python -m pip uninstall statelyai-xstate
-python -m pip install --force-reinstall "xstate>=6"
-```
-
 Or use uv in your project.
 
 ```sh
 uv add xstate
 ```
 
+If you installed `statelyai-xstate`, remove it and reinstall `xstate`. Both distributions provide the `xstate` module, so removing `statelyai-xstate` can delete files that `xstate` needs.
+
+```sh
+python -m pip uninstall statelyai-xstate
+python -m pip install --force-reinstall xstate
+```
+
 ## Typed machines
 
-Read the [agent guide](https://github.com/statelyai/xstate-python/blob/v6.0.0/xstate/agents.md) and [complete checkout example](https://github.com/statelyai/xstate-python/blob/v6.0.0/xstate/checkout.py).
+Read the [agent guide](https://github.com/statelyai/xstate-python/blob/v1.0.0/xstate/agents.md) and [complete checkout example](https://github.com/statelyai/xstate-python/blob/v1.0.0/xstate/checkout.py).
 The installed package includes both files.
 
 ```sh
@@ -157,7 +157,7 @@ with Actor(reminder, clock=clock) as actor:
 
 Inside a handler, use `enq.raise_event` for internal events in the same step. Use `enq.send` for mailbox delivery and `enq.schedule` with `enq.cancel` for named timers. Delays use milliseconds. An invocation stops when its state exits. A child created with `spawn` runs until completion, explicit `stop`, or parent shutdown.
 
-Start async invocations inside a running asyncio loop. Await `actor.result(timeout=5)` for final output or `actor.wait_for(predicate, timeout=5)` for a snapshot. These wait timeouts use seconds. See [the async download example](https://github.com/statelyai/xstate-python/blob/v6.0.0/examples/download.py) and [callback cleanup tests](https://github.com/statelyai/xstate-python/blob/v6.0.0/tests/test_actor.py).
+Start async invocations inside a running asyncio loop. Await `actor.result(timeout=5)` for final output or `actor.wait_for(predicate, timeout=5)` for a snapshot. These wait timeouts use seconds. See [the async download example](https://github.com/statelyai/xstate-python/blob/v1.0.0/examples/download.py) and [callback cleanup tests](https://github.com/statelyai/xstate-python/blob/v1.0.0/tests/test_actor.py).
 
 ## Save and resume
 
@@ -176,17 +176,17 @@ with Actor.restore(review, json.loads(saved)) as resumed:
     assert resumed.snapshot.context["dirty"]
 ```
 
-Use JSON-compatible values and assign a machine ID and version. Change the version when checkpoints require migration. Pending function calls restart on restore. Use idempotent handlers or [a durable host](https://github.com/statelyai/xstate-python/blob/v6.0.0/docs/durable.md) for external work.
+Use JSON-compatible values and assign a machine ID and version. Change the version when checkpoints require migration. Pending function calls restart on restore. Use idempotent handlers or [a durable host](https://github.com/statelyai/xstate-python/blob/v1.0.0/docs/durable.md) for external work.
 
 Restore timers with a clock that uses the same timebase as the clock that created the checkpoint. Timer deadlines are absolute clock values, so changing epochs can make restored timers fire early or late.
 
 ## Test behavior
 
-- [Explore shortest paths](https://github.com/statelyai/xstate-python/blob/v6.0.0/examples/order.py) with explicit event examples. The search raises if it exceeds its snapshot limit.
-- [Branch a system](https://github.com/statelyai/xstate-python/blob/v6.0.0/tests/test_system.py) with `System.initial(machine)`. Call `system.send(event)` or `system.advance(milliseconds)` to return a new system and its external effects.
-- [Run the beta comparison](https://github.com/statelyai/xstate-python/blob/v6.0.0/CONTRIBUTING.md) to compare Python snapshots with JavaScript.
-- [Run Ray, Pykka, or Temporal](https://github.com/statelyai/xstate-python/blob/v6.0.0/docs/durable.md) with the corresponding optional dependency.
+- [Explore shortest paths](https://github.com/statelyai/xstate-python/blob/v1.0.0/examples/order.py) with explicit event examples. The search raises if it exceeds its snapshot limit.
+- [Branch a system](https://github.com/statelyai/xstate-python/blob/v1.0.0/tests/test_system.py) with `System.initial(machine)`. Call `system.send(event)` or `system.advance(milliseconds)` to return a new system and its external effects.
+- [Run the beta comparison](https://github.com/statelyai/xstate-python/blob/v1.0.0/CONTRIBUTING.md) to compare Python snapshots with JavaScript.
+- [Run Ray, Pykka, or Temporal](https://github.com/statelyai/xstate-python/blob/v1.0.0/docs/durable.md) with the corresponding optional dependency.
 
 ## Compare Python libraries
 
-[Compare eight libraries](https://github.com/statelyai/xstate-python/blob/v6.0.0/examples/corpus/__init__.py) or [browse 162 machines and 165 scenarios](https://github.com/statelyai/xstate-python/tree/v6.0.0/examples/corpus). Each machine has its own Python module. Run `python -m examples.corpus wild/twisted` from the repository root to trace a reconnect during shutdown.
+[Compare eight libraries](https://github.com/statelyai/xstate-python/blob/v1.0.0/examples/corpus/__init__.py) or [browse 162 machines and 165 scenarios](https://github.com/statelyai/xstate-python/tree/v1.0.0/examples/corpus). Each machine has its own Python module. Run `python -m examples.corpus wild/twisted` from the repository root to trace a reconnect during shutdown.
