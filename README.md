@@ -1,5 +1,7 @@
 # XState for Python
 
+[![PyPI version](https://img.shields.io/pypi/v/statelyai-xstate.svg)](https://pypi.org/project/statelyai-xstate/)
+
 Define a statechart in Python or load an XState v6 JSON definition. Replay events in a test, run a local actor, or connect a workflow host.
 
 This rewrite targets `xstate@6.0.0-beta.12`. It changes the previous Python API. See [compatibility and limits](https://github.com/statelyai/xstate-python/blob/v6.0.0b12.post1/docs/compatibility.md) before migrating.
@@ -9,9 +11,13 @@ This rewrite targets `xstate@6.0.0-beta.12`. It changes the previous Python API.
 Use Python 3.11 or later. Install `statelyai-xstate` and import `xstate`. Use a separate environment if you already have the `xstate` distribution installed. Both provide the same module name.
 
 ```sh
-uv add "statelyai-xstate==6.0.0b12.post1"
-# Or use pip in a virtual environment
-python -m pip install "statelyai-xstate==6.0.0b12.post1"
+pip install statelyai-xstate
+```
+
+Or use uv in your project.
+
+```sh
+uv add statelyai-xstate
 ```
 
 ## Typed machines
@@ -36,7 +42,7 @@ with Actor(machine) as actor:
 
 Use `Machine[Account, Purchase | Cancel]` and `on(Purchase, purchase)` to check
 event payloads and handler arguments. For runtime validation, install
-`statelyai-xstate[validation]==6.0.0b12.post1` and pass `pydantic=True` with the record types.
+`statelyai-xstate[validation]` and pass `pydantic=True` with the record types.
 
 ## Define a machine with dictionaries
 
