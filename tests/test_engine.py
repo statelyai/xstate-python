@@ -537,3 +537,52 @@ def test_parallel_assignments_include_targetless_transition_in_document_order():
     after_bar, _ = machine.transition(after_foo, "bar")
     assert after_bar.value == "done"
     assert after_bar.context == {"i": 100}
+
+
+def test_parallel_history_target_restores_both_regions():
+    def region():
+        return {
+            "initial": "idle",
+            "states": {"idle": {"on": {"go": {"target": "busy"}}}, "busy": {}},
+        }
+
+    machine = Machine(
+        {
+            "type": "parallel",
+            "on": {"resume": {"target": ".memory"}},
+            "states": {
+                "left": region(),
+                "right": region(),
+                "memory": {"history": "deep", "target": ["left.busy", "right.busy"]},
+            },
+        }
+    )
+    assert machine.run(["resume"]).value == {"left": "busy", "right": "busy"}
+
+
+@pytest.mark.parametrize("reset", [False, True])
+def test_parallel_region_completion_after_local_reset(reset):
+    def complete(scope, enq):
+        if reset:
+            enq.raise_event("reset")
+
+    machine = Machine(
+        {
+            "type": "parallel",
+            "on": {"reset": {"target": ".work.idle"}},
+            "states": {
+                "work": {
+                    "initial": "idle",
+                    "states": {
+                        "idle": {"on": {"finish": {"target": "complete"}}},
+                        "complete": {"type": "final", "entry": complete},
+                        "accepted": {},
+                    },
+                    "onDone": {"target": ".accepted"},
+                },
+                "other": {},
+            },
+        }
+    )
+    result = machine.run(["finish"])
+    assert result.value == {"work": "idle" if reset else "accepted", "other": {}}
