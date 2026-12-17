@@ -586,3 +586,29 @@ def test_parallel_region_completion_after_local_reset(reset):
     )
     result = machine.run(["finish"])
     assert result.value == {"work": "idle" if reset else "accepted", "other": {}}
+
+
+@pytest.mark.parametrize("target", [".work", ".work.idle"])
+def test_parallel_region_input_and_timer_lifetime(target):
+    machine = Machine(
+        {
+            "id": "p",
+            "type": "parallel",
+            "on": {"reset": {"target": target, "input": {"n": 2}}},
+            "states": {
+                "work": {
+                    "initial": "idle",
+                    "after": {100: {"target": ".expired"}},
+                    "states": {"idle": {}, "expired": {}},
+                },
+                "sibling": {"entry": lambda scope, enq: enq("start_sibling")},
+            },
+        }
+    )
+    start, _ = machine.initial()
+    result, effects = machine.transition(start, "reset")
+    assert result.inputs == {"p" + target: {"n": 2}}
+    if target == ".work":
+        assert [effect.kind for effect in effects] == ["cancel", "schedule"]
+    else:
+        assert not effects

@@ -371,8 +371,10 @@ class _Turn:
                 (),
             )
         exits = {p for p in self.active if p != domain and under(p, domain)}
-        if reenter and domain == source:
-            exits.add(source)
+        # A direct region target restarts the region itself. Targeting
+        # a descendant keeps the region's input, timers and children.
+        if (reenter and domain == source) or (domain != source and domain in targets):
+            exits.add(domain)
         return _Move(source, result, targets, exits)
 
     def take(self, moves):
