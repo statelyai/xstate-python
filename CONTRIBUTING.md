@@ -27,7 +27,9 @@ Add a data-only definition and representative events to `cases()` for each compa
 
 ## Run SCXML tests
 
-Fetch the pinned SCION fixtures and run the [supported cases](tests/upstream/README.md#scxml).
+Install the test dependencies above, then fetch and run the [SCION suite](tests/upstream/README.md#scxml).
+Use only trusted fixtures. The adapter executes their ECMAScript in QuickJS.
+The optional Basic HTTP test needs a local loopback socket.
 
 ```sh
 sh tests/upstream/fetch.sh

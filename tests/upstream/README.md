@@ -24,15 +24,22 @@ This covers part of the core suite. It excludes TypeScript type checks.
 The [upstream SCXML runner](https://github.com/statelyai/xstate/blob/d5fd5cc4bbc0774454b154c5bf0100c071c224e3/packages/xstate-scxml/test/scxml.test.ts)
 uses `@scion-scxml/test-framework@2.0.16`. The fetch script checks the SHA-512
 digest from XState's lockfile. CI discovers 316 XML and JSON pairs.
-The Python adapter translates a subset of the fixtures into Python machines.
-It supports a limited set of assignments and predicates and ignores log output.
-It does not execute JavaScript or provide an SCXML import API.
+All 127 supplemental and 189 W3C fixtures run. The JavaScript suite skips
+`w3c-ecma/test201.txml`. Python runs this optional Basic HTTP case with one
+form-encoded POST to an ephemeral loopback server.
 
-The tests compare active leaves after each event and advance simulated time
-for delays. W3C cases must finish in the pass state. The two `more-parallel/test10`
-cases use the same alternate expectations as the upstream runner.
+The test adapter translates each document to a Python machine. Python actors
+select transitions, process internal events, schedule timers and run child
+actors. Each SCXML session uses a separate QuickJS context for ECMAScript
+expressions, scripts and variables. The adapter and QuickJS dependency are
+test-only. The package does not expose an SCXML import API.
 
-Of the 316 fixtures, 115 supplemental cases and 31 W3C cases run.
-[The skip list](scxml-skips.txt) records the first unsupported construct in each
-remaining fixture. A new exclusion or a changed reason fails the test.
-When a fixture compiles, remove its exclusion and check its original assertions.
+The runner compares active leaves with the supplemental JSON traces.
+The two `more-parallel/test10` cases use the upstream runner's alternate
+expectations. For `assign-current-small-step/test0`, Python runs the original
+SCION script. JavaScript substitutes an equivalent assignment.
+
+W3C machines must complete in `pass`. Three manual cases end in `final`.
+Their assertions compare forwarded event fields (230), child exit order
+during cancellation (250), and late-bound values and errors (307).
+The simulated clock advances through the delays specified by the fixtures.

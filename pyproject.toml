@@ -21,7 +21,7 @@ ray = ["ray>=2.40"]
 temporal = ["temporalio>=1.12"]
 typing = ["mypy>=1.15", "pyright>=1.1.400"]
 validation = ["pydantic>=2"]
-test = ["pytest>=8", "ruff>=0.12"]
+test = ["pytest>=8", "ruff>=0.12", "quickjs-ng==0.18.0.2"]
 
 [tool.hatch.build.targets.wheel]
 packages = ["xstate"]

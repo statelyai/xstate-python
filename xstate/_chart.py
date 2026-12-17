@@ -36,7 +36,7 @@ class Chart:
         self.children: dict[Path, list[Path]] = {}
         self.kind: dict[Path, str] = {}
         self.invokes: dict[Path, dict[str, dict[str, Any]]] = {}
-        self.defaults: dict[Path, tuple[Path, dict]] = {}
+        self.defaults: dict[Path, tuple[list[Path], dict]] = {}
         self._index((), config, config.get("id", ""))
         self.order = {p: i for i, p in enumerate(self.nodes)}
         for path, state in self.nodes.items():
@@ -81,14 +81,18 @@ class Chart:
         if kind == "compound":
             initial = state.get("initial")
             initial = {"target": initial} if isinstance(initial, str) else initial
-            key = initial.get("target") if isinstance(initial, dict) else None
-            if (
-                not isinstance(initial, dict)
-                or not isinstance(key, str)
-                or (*path, key) not in self.nodes
-            ):
+            if not isinstance(initial, dict):
                 raise ValueError(f"Missing or invalid initial state at {name!r}")
-            self.defaults[path] = ((*path, key), initial)
+            key = initial.get("target")
+            if isinstance(key, str) and (*path, key) in self.nodes:
+                defaults = [(*path, key)]
+            elif "_targets" in initial:
+                defaults = self.targets(path, initial["_targets"])
+                if any(t == path or not under(t, path) for t in defaults):
+                    raise ValueError(f"Initial targets must stay inside {name!r}")
+            else:
+                raise ValueError(f"Missing or invalid initial state at {name!r}")
+            self.defaults[path] = (defaults, initial)
         elif "initial" in state or (kind != "parallel" and state.get("states")):
             raise ValueError(f"Invalid initial or child states on {kind} state {name!r}")
         if kind == "history":
