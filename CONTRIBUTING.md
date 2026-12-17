@@ -32,6 +32,7 @@ Use only trusted fixtures. The adapter executes their ECMAScript in QuickJS.
 The optional Basic HTTP test needs a local loopback socket.
 
 ```sh
+python -m pip install -r tests/requirements-scxml.txt
 sh tests/upstream/fetch.sh
 SCXML_TESTS=.audit/scion/package/test python -m pytest tests/test_scxml.py
 ```

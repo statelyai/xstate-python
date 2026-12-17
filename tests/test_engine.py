@@ -493,3 +493,47 @@ def test_stale_done_event_cannot_finish_replacement_activation():
     result = machine.run(["go"])
     assert result.value == {"phase": "waiting"}
     assert result.status == "active"
+
+
+def test_parallel_assignments_include_targetless_transition_in_document_order():
+    """Python equivalent of SCION targetless-transition/test3."""
+
+    def region(name, update):
+        first, second = name + "1", name + "2"
+        return {
+            "initial": first,
+            "states": {
+                first: {"on": {"foo": {"target": second, "context": update}}},
+                second: {},
+            },
+        }
+
+    def finish(scope, enq):
+        if scope.context["i"] == 100:
+            return {"target": "done"}
+
+    machine = Machine(
+        {
+            "context": {"i": 1},
+            "initial": "p",
+            "states": {
+                "p": {
+                    "type": "parallel",
+                    "states": {
+                        "a": region("a", lambda s: {"i": s.context["i"] * 2}),
+                        "b": region("b", lambda s: {"i": s.context["i"] ** 3}),
+                        "c": {"on": {"foo": {"context": lambda s: {"i": s.context["i"] - 3}}}},
+                    },
+                    "on": {"bar": {"context": lambda s: {"i": s.context["i"] * 20}}},
+                    "always": finish,
+                },
+                "done": {},
+            },
+        }
+    )
+    after_foo = machine.run(["foo"])
+    assert after_foo.value == {"p": {"a": "a2", "b": "b2", "c": {}}}
+    assert after_foo.context == {"i": 5}
+    after_bar, _ = machine.transition(after_foo, "bar")
+    assert after_bar.value == "done"
+    assert after_bar.context == {"i": 100}

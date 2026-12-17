@@ -12,7 +12,6 @@ from xstate import Machine
 
 STATES = {"state", "parallel", "final", "history"}
 
-
 ERRORS = (quickjs.JSException, ProcessorError)
 
 
@@ -87,6 +86,11 @@ class Session:
         for state in descendants(root):
             if state is not root and not state.get("id"):
                 state.set("id", f"anonymous-{next(self.ids)}")
+        self.parents = {
+            child: parent for parent in descendants(root) for child in parent if child.tag in STATES
+        }
+        self.by_id = {el.get("id"): el for el in self.parents}
+        self.transient = {}
         config = self.state(root)
         if invoke_id:
             # Cancellation exits active SCXML states before stopping the actor.
@@ -186,8 +190,7 @@ class Session:
                 elif el.tag == "cancel":
                     enq.cancel(data.attr(el, "sendid"))
                 elif el.tag == "log":
-                    value = data.evaluate(el.get("expr")) if el.get("expr") else None
-                    self.logs.append((self.invoke_id, el.get("label"), value))
+                    self.log(el)
                 elif el.tag == "if":
                     for cond, body in branches(el):
                         if cond is None or data.evaluate(f"Boolean({cond})"):
@@ -230,7 +233,64 @@ class Session:
 
         return run
 
-    def select(self, transitions):
+    def bridge(self, parent, transition):
+        """A transient child runs executable content between exit and entry."""
+        steps = self.transient.setdefault(parent, {})
+        name = f"$step{next(self.ids)}"
+        steps[name] = {
+            "id": name,
+            "entry": self.execute(transition),
+            "always": {"target": targets(transition)},
+        }
+        return name
+
+    def log(self, el):
+        value = self.data.evaluate(el.get("expr")) if el.get("expr") else None
+        self.logs.append((self.invoke_id, el.get("label"), value))
+
+    def assignments(self, el):
+        # Context updates run in transition order after all exits. This also
+        # orders targetless assignments alongside moves in parallel regions.
+        def update(scope):
+            patch = {}
+            for action in el:
+                if action.tag == "log":
+                    self.log(action)
+                else:
+                    self.data.assign(action)
+                    location = action.get("location")
+                    patch[location] = self.data.evaluate(location)
+            return patch
+
+        return update
+
+    def transition(self, source, el):
+        result = {}
+        if el.find("assign") is not None and all(a.tag in ("assign", "log") for a in el):
+            result["context"] = self.assignments(el)
+        if not el.get("target"):
+            return result
+        destinations = [self.by_id[name] for name in el.get("target").split()]
+        # Internal transitions stay within a compound source only when all
+        # targets are proper descendants. Otherwise exit to a compound ancestor.
+        parent = source if el.get("type") == "internal" else self.parents[source]
+        while parent is not self.root and (
+            parent.tag == "parallel"
+            or not all(t is not parent and t in parent.iter() for t in destinations)
+        ):
+            parent = self.parents[parent]
+        cross_parallel = (
+            parent is not source
+            and self.parents[source].tag == "parallel"
+            and all(t in source.iter() for t in destinations)
+        )
+        if cross_parallel or (len(el) and "context" not in result):
+            return {"target": "#" + self.bridge(parent, el)}
+        return {**result, "target": targets(el), "reenter": parent is not source}
+
+    def select(self, source, transitions):
+        results = {el: self.transition(source, el) for el in transitions}
+
         def choose(scope, enq):
             self.bind(scope.event, enq)
             for el in transitions:
@@ -248,11 +308,9 @@ class Session:
                     except quickjs.JSException as exc:
                         enq.raise_event(error_event(el, exc))
                         continue
-                result = {}
-                if el.get("target"):
-                    result.update(target=targets(el), _transitionDomain=el.get("type", "external"))
-                if len(el):
-                    result["_execute"] = self.execute(el)
+                result = results[el]
+                if not result:
+                    self.actions(el, enq)
                 return result
             return None
 
@@ -324,9 +382,10 @@ class Session:
             node["id"] = el.get("id")
         if el.tag == "history":
             default = el.find("transition")
-            node.update(history=el.get("type", "shallow"), target=targets(default))
-            if len(default):
-                node["_execute"] = self.execute(default)
+            target = (
+                ["#" + self.bridge(self.parents[el], default)] if len(default) else targets(default)
+            )
+            node.update(history=el.get("type", "shallow"), target=target)
             return node
         if el.tag in ("parallel", "final"):
             node["type"] = el.tag
@@ -344,14 +403,19 @@ class Session:
                         target=el.get("initial")
                         or next(c.get("id") for c in children if c.tag != "history"),
                     )
-                node["initial"] = {"_targets": targets(initial)}
-                if len(initial):
-                    node["initial"]["_execute"] = self.execute(initial)
+                name = key(initial.get("target"))
+                node["initial"] = (
+                    name
+                    if not len(initial) and name in node["states"]
+                    else self.bridge(el, initial)
+                )
         transitions = el.findall("transition")
         always = [t for t in transitions if "event" not in t.attrib]
         if always:
-            node["always"] = self.select(always)
+            node["always"] = self.select(el, always)
         events = [t for t in transitions if "event" in t.attrib]
         if events or el.findall("invoke"):
-            node["on"] = {"*": self.select(events)}
+            node["on"] = {"*": self.select(el, events)}
+        if el in self.transient:
+            node["states"].update(self.transient[el])
         return node

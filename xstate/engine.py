@@ -350,18 +350,7 @@ class _Turn:
             return _Move(source, result, [], set())
         targets = self.chart.targets(source, result["target"])
         reenter = result.get("reenter", False)
-        # SCXML external transitions exit through a proper compound ancestor,
-        # even when the source is a region of a parallel state.
-        domain_type = result.get("_transitionDomain")
-        local = all(under(t, source) for t in targets)
-        if domain_type:
-            local = (
-                domain_type == "internal"
-                and self.chart.kind[source] == "compound"
-                and local
-                and source not in targets
-            )
-        if local:
+        if all(under(t, source) for t in targets):
             domain = source
             # A local target in one region leaves sibling regions active.
             while not reenter and self.chart.kind[domain] == "parallel":
@@ -419,9 +408,6 @@ class _Turn:
             self.context = self.effects.apply(
                 move.result, replace(scope, context=self.context), self.source
             )
-            # SCXML executable content runs after exits, only for selected transitions.
-            if "_execute" in move.result:
-                self.execute(move.source, move.result["_execute"])
             for t in move.targets:
                 targets[t] = resolve(move.result.get("input"), scope)
             self.source = None
@@ -442,18 +428,10 @@ class _Turn:
         self.source = None
         self.effects.exit(state, self.chart.names[p], self.chart.invokes[p])
 
-    def execute(self, path, handler):
-        scope = self.scope(path)
-        self.context = self.effects.apply(
-            run_handler(handler, scope, self.chart.machine), scope, self.chart.names[path]
-        )
-
     def enter(self, targets):
         planned = self.active.copy()
         chart = self.chart
         pending = list(planned)
-        defaults = {}
-        history_actions = {}
 
         def add(p, seen):
             if chart.kind[p] != "history":
@@ -471,8 +449,6 @@ class _Turn:
                 if remembered
                 else chart.targets(p, chart.nodes[p]["target"])
             )
-            if not remembered and "_execute" in chart.nodes[p]:
-                history_actions[p[:-1]] = chart.nodes[p]["_execute"]
             for child in paths:
                 add(child, seen | {p})
 
@@ -484,23 +460,19 @@ class _Turn:
                 for child in chart.children[p]:
                     add(child, set())
             elif chart.kind[p] == "compound" and planned.isdisjoint(chart.children[p]):
-                children, init = chart.defaults[p]
-                if "_execute" in init:
-                    defaults[p] = init["_execute"]
-                for child in children:
-                    targets[child] = init.get("input")
-                    add(child, set())
+                child, init = chart.defaults[p]
+                targets[child] = init.get("input")
+                add(child, set())
         for p in sorted(planned - self.active, key=chart.order.__getitem__):
             state, name = chart.nodes[p], chart.names[p]
             self.active.add(p)
             self.source = name
             if targets.get(p) is not None:
                 self.inputs[name] = resolve(targets[p], self.scope(p))
-            self.execute(p, state.get("entry"))
-            if p in defaults:
-                self.execute(p, defaults[p])
-            if p in history_actions:
-                self.execute(p, history_actions[p])
+            scope = self.scope(p)
+            self.context = self.effects.apply(
+                run_handler(state.get("entry"), scope, self.chart.machine), scope, name
+            )
             self.effects.enter(state, name, chart.invokes[p], self.scope(p))
             if chart.kind[p] == "final":
                 self.finish(p)
