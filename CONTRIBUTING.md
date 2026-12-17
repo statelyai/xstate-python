@@ -20,10 +20,19 @@ Use Node.js 22 and npm. Install the reference outside the checkout.
 reference=$(mktemp -d)
 npm install --prefix "$reference" --ignore-scripts xstate@6.0.0-beta.12
 export XSTATE_JS="$reference/node_modules/xstate"
-python -m pytest tests/test_reference.py
+python -m pytest tests/test_reference.py tests/test_upstream.py
 ```
 
 Add a data-only definition and representative events to `cases()` for each compatibility regression. For lifecycle changes, test observable outcomes, cancellation, and recovery.
+
+## Run SCXML tests
+
+Fetch the pinned SCION fixtures and run the [supported cases](tests/upstream/README.md#scxml).
+
+```sh
+sh tests/upstream/fetch.sh
+SCXML_TESTS=.audit/scion/package/test python -m pytest tests/test_scxml.py
+```
 
 ## Run integrations
 

@@ -350,8 +350,25 @@ class _Turn:
             return _Move(source, result, [], set())
         targets = self.chart.targets(source, result["target"])
         reenter = result.get("reenter", False)
-        if all(under(t, source) for t in targets):
+        # SCXML external transitions exit through a proper compound ancestor,
+        # even when the source is a region of a parallel state.
+        domain_type = result.get("_transitionDomain")
+        local = all(under(t, source) for t in targets)
+        if domain_type:
+            local = (
+                domain_type == "internal"
+                and self.chart.kind[source] == "compound"
+                and local
+                and source not in targets
+            )
+        if local:
             domain = source
+            # A local target in one region leaves sibling regions active.
+            while not reenter and self.chart.kind[domain] == "parallel":
+                region = targets[0][: len(domain) + 1]
+                if region == domain or not all(under(t, region) for t in targets):
+                    break
+                domain = region
         else:
             domain = next(
                 (
