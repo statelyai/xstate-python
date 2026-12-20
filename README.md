@@ -1,5 +1,8 @@
 # XState for Python
 
+> [!IMPORTANT]
+> **This repository has moved.** XState for Python now lives in the [`python/`](https://github.com/statelyai/xstate/tree/next/python) folder of the [statelyai/xstate](https://github.com/statelyai/xstate) monorepo, with its full history. Open new issues and pull requests there. This repository is kept for reference and no longer receives updates.
+
 [![PyPI version](https://img.shields.io/pypi/v/xstate.svg)](https://pypi.org/project/xstate/)
 
 Define a statechart in Python or load an XState v6 JSON definition. Replay events in a test, run a local actor, or connect a workflow host.
